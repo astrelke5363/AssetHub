@@ -3,9 +3,9 @@
 | **Document** | 02 — Requirements & Acceptance Criteria |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.03 |
+| **Version** | 0.04 |
 | **Date Created** | 2026-09-08 |
-| **Date Updated** | 2026-10-26 |
+| **Date Updated** | 2026-12-12 |
 ---
 
 ## 1. How to read this
@@ -43,13 +43,13 @@ What each role can do beyond this is *TBD*.
 **AUTH-01 — Sign in with email and password.**
 A user exchanges their email and password for a short-lived access token and a long-lived refresh token.
 
-- **AC** An active user with the correct password gets back an access token, a refresh token, both expiry times, and their identity with their roles.
+- **AC** An active user with the correct password gets back an access token, the time the access token expires, a refresh token, and their identity with their roles.
 - **AC** A wrong password, an unknown email and a deactivated account all get the same status, error code and message: "Email or password is incorrect." The response must not reveal which one it was.
-- **AC** After 5 consecutive failed attempts the account is locked for 15 minutes. Signing in while locked is refused, even with the correct password, and shows "This account is temporarily locked. Try again later." as a warning. A successful sign-in resets the failure count.
-- **AC** The locked response has its own error code, `account_locked` (section 6), so the client recognizes it without parsing the text. It is the one sign-in failure that differs from a wrong password, so it reveals that the account exists. That is accepted because it appears only after 5 failed attempts and then lasts 15 minutes, which makes it a rate-limited signal rather than a cheap way to find accounts. Unknown emails never lock; every attempt gets the standard wrong-credentials response.
+- **AC** After 5 consecutive failed attempts the account is locked for 15 minutes. Signing in while locked is refused, even with the correct password, with the message "This account is temporarily locked. Try again later." A successful sign-in resets the failure count.
+- **AC** The locked response has the same status and error code as a wrong password (`unauthenticated`, section 6); only the message differs. Because of the message, it is the one sign-in failure that reveals the account exists. That is accepted because it appears only after 5 failed attempts and then lasts 15 minutes, which makes it a rate-limited signal rather than a cheap way to find accounts. Unknown emails never lock; every attempt gets the standard wrong-credentials response.
 - **AC** A missing email, or one that is not a valid email address, is a validation failure (`validation_failed`) shown under the field, not an authentication failure.
 - **AC** No password strength rules are applied at sign-in. Rejecting a short password at sign-in would tell an attacker their guess was not worth trying.
-- **AC** A successful sign-in records the time against the user (`LastLoginUtc`).
+- **AC** A successful sign-in records the time against the user (`LastLoginUtc`) and writes a `LoggedIn` entry to the audit trail with the client IP. Both are written in one transaction with the new refresh token, so either all three land or none does.
 - **AC** A signed-out visitor who opens a page is sent to sign-in, and the page they asked for is kept as `returnUrl`.
 - **AC** After signing in, the user goes to `returnUrl` if it is a relative path, otherwise to the dashboard. An absolute URL is ignored so a crafted link cannot send the user to another site.
 
@@ -59,9 +59,9 @@ The access token is deliberately short-lived; the refresh token carries the sess
 - **AC** By default an access token expires 15 minutes after it is issued and a refresh token after 7 days. Both are configuration. The API refuses to start if the token signing key is missing or shorter than 32 characters.
 - **AC** Presenting a valid, unexpired, unrevoked refresh token returns a **new** access and refresh token pair. The presented token is marked revoked and records which token replaced it, so each refresh token can be used only once.
 - **AC** Presenting a refresh token a second time is refused **and revokes every refresh token the user holds**. Reusing a spent token is treated as theft, not as a mistake: it ends every session the user has, on every device, and is logged as a warning with the client IP.
-- **AC** An expired refresh token, a token belonging to a deactivated user and a token that does not exist are all refused.
+- **AC** A missing refresh token, an expired one, one belonging to a deactivated user and one that does not exist are all refused with `unauthenticated`.
 - **AC** Refresh tokens are stored only as a SHA-256 hash. The plaintext token exists in the response body and nowhere else in the system.
-- **AC** When a request fails because the access token has expired, the client refreshes once and retries the request. If the refresh is refused, the user is sent to sign-in with the current page kept as `returnUrl`.
+- **AC** The client refreshes the access token before sending a request when the token is within a minute of expiring. If a request still fails with 401, the client refreshes once and retries it. Only one refresh runs at a time, so a page that sends several requests at once does not rotate the token several times, which would look like reuse. If the refresh is refused, the user is sent to sign-in with the current page kept as `returnUrl`.
 
 **AUTH-03 — Sign out.**
 
@@ -207,12 +207,13 @@ Everything else is *TBD*.
 
 Every failure comes back as `application/problem+json` carrying a stable `errorCode`. Clients switch on the code; they never parse the message.
 
+Every failure also carries a `correlationId`. It is the same id the API returns in the `X-Correlation-ID` response header, writes on every log line for the request, and stores on audit entries, so a reported error can be traced to its request.
+
 | `errorCode` | Status | Raised when |
 |---|---|---|
 | `validation_failed` | 400 | Field-level rules failed. The body carries each failing field's messages. |
-| `unauthenticated` | 401 | Wrong credentials, or a refresh token that is invalid, expired or already used |
-| `account_locked` | 401 | Sign-in during a lockout (`AUTH-01`). Shown as a warning, because retrying now will not help. |
-| `unexpected_error` | 500 | A defect. The message is generic and never contains a stack trace or SQL. |
+| `unauthenticated` | 401 | Wrong credentials, sign-in during a lockout (`AUTH-01`), or a refresh token that is missing, invalid, expired or already used |
+| `unexpected_error` | 500 | A defect. The message is generic, quotes the correlation id, and never contains a stack trace or SQL. |
 
 Further codes are *TBD* and will be added as the endpoints that raise them are built.
 

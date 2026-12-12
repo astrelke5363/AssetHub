@@ -3,9 +3,9 @@
 | **Document** | 01 — Vision & Scope |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.03  |
+| **Version** | 0.04  |
 | **Date Created** | 2026-08-31 |
-| **Date Updated** | 2026-10-26 |
+| **Date Updated** | 2026-12-12 |
 ---
 
 ## 1. Problem
@@ -58,6 +58,10 @@ To be decided.
 - Built on .NET 9: a Blazor WebAssembly client and a separate HTTP API, backed by a relational
   database.
 - UI components from MudBlazor.
+- SQL Server, reached through Dapper only, with ASP.NET Core Identity for password hashing and
+  lockout. The schema is applied by a separate migrator, never by the API at startup.
+- The layering, data-access and security patterns are recorded in the Architecture & Design
+  Practices document (`architecture.md`).
 - One organization.
 - Every user is an employee with an account; there is no anonymous access.
 
@@ -94,6 +98,8 @@ To be decided.
 ## 10. Downstream documents
 
 02 Requirements & acceptance criteria → 03 Domain model & lifecycle specification → 04 Data model and 05 API contract → 06 UI design.
+
+Architecture & Design Practices (`architecture.md`) sits alongside 02–05 and records how the solution is built to meet them.
 
 ## 11. Open questions
 
