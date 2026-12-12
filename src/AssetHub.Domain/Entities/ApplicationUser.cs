@@ -1,4 +1,5 @@
 namespace AssetHub.Domain.Entities;
+
 public class ApplicationUser
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -17,8 +18,8 @@ public class ApplicationUser
     public bool IsActive { get; set; } = true;
     public DateTimeOffset? LockoutEnd { get; set; }
     public bool LockoutEnabled { get; set; } = true;
-    public int AccessFailedCount { get; set; } = 0;
-    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public int AccessFailedCount { get; set; }
+    public DateTime CreatedUtc { get; set; }
     public DateTime? LastLoginUtc { get; set; }
 }
 
@@ -40,8 +41,8 @@ public class RefreshToken
     public string TokenHash { get; set; } = string.Empty;
     public DateTime ExpiresUtc { get; set; }
     public DateTime CreatedUtc { get; set; }
-    public string? CreatedbyIp { get; set; }
+    public string? CreatedByIp { get; set; }
     public DateTime? RevokedUtc { get; set; }
-    public string? ReplacedByTo { get; set; }
+    public string? ReplacedByTokenHash { get; set; }
     public bool IsActive(DateTime nowUtc) => RevokedUtc is null && ExpiresUtc > nowUtc; 
 }
