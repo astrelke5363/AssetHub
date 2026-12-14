@@ -1,0 +1,77 @@
+using AssetHub.Application.Abstractions;
+using AssetHub.Domain.Entities;
+using AssetHub.Infrastructure.Auth;
+using AssetHub.Infrastructure.Identity;
+using AssetHub.Infrastructure.Persistence;
+using AssetHub.Infrastructure.Repositories;
+using AssetHub.Infrastructure.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace AssetHub.Infrastructure;
+
+public static class DependencyInjection
+{
+    /*
+     * Wires up everything that touches the outside work: SQL Server, Dapper, Identity's
+     * stores and JWT signing
+     */
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("AssetHub")
+            ?? throw new InvalidOperationException(
+                "Connection string 'AssetHub' is missing. Set ConnectionStrings__AssetHub");
+
+        /*
+         * Type handlers are global to Dapper, so registering them here - once, at composition -
+         * is the only place that can guarantee it happens before the first query.
+         */
+        DapperTypeHandlers.Register();
+
+        /*
+         * One session (and therefore one connection) per request, shared by every repository
+         * and by the Identity stores, which is what lets a use can span both in one transaction.
+         */
+        services.AddScoped(sp => new DbSession(
+            connectionString,
+            sp.GetRequiredService<ILogger<DbSession>>()));
+
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IAuditRepository, AuditRepository>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+
+        services.AddScoped<IAuditWriter, AuditWriter>();
+        services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();
+        services.AddScoped<ITokenService, JwtTokenService>();
+
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddIdentityCore<ApplicationUser>(options =>
+        {
+            options.Password.RequiredLength = 12;
+            options.Password.RequireDigit = true;
+            options.Password.RequireLowercase = true;
+            options.Password.RequireUppercase = true;
+            options.Password.RequireNonAlphanumeric = true;
+            options.User.RequireUniqueEmail = true;
+
+            /*
+             * Five tries than a fifteen-minute lockout. Enough to slow crednetial stuffing
+             * without letting an attacker lock a known user out at will for long.
+             */
+            options.Lockout.AllowedForNewUsers = true;
+            options.Lockout.MaxFailedAccessAttempts = 5;
+            options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+        })
+        .AddRoles<ApplicationRole>()
+        .AddUserStore<DapperUserStore>()
+        .AddRoleStore<DapperRoleStore>();
+
+        return services;
+    }
+}
