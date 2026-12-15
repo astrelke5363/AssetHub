@@ -75,7 +75,7 @@ internal sealed class GlobalExceptionHandler : IExceptionHandler
          */
         OperationCanceledException => Build(499, "Client closed request", "The request was canceled.", "request_canceled", correlationId),
 
-        _ => Build(StatusCodes.Status500InternalServerError, "an unexpected error occurred", $"Something went wrong. Quote correlation id {correlationId} when reporting this.", ApiErrorCodes.UnexpectedError, correlationId)
+        _ => Build(StatusCodes.Status500InternalServerError, "An unexpected error occurred", $"Something went wrong. Quote correlation id {correlationId} when reporting this.", ApiErrorCodes.UnexpectedError, correlationId)
     };
 
     private static ProblemDetails BuildValidationProblem(ValidationException exception, string correlationId)

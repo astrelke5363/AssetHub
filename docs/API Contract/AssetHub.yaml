@@ -1,0 +1,1052 @@
+openapi: 3.0.0
+info:
+  title: AssetHub API
+  version: 1.0.0
+  description: |-
+    The HTTP contract for AssetHub. It grows one slice at a time: this version covers sign-in, session refresh and sign-out.
+
+    ## Conventions
+
+    - **Base path** `/api`.
+        
+    - **Media types** `application/json` on success, `application/problem+json` on every failure the API raises itself. Two failures come from the framework before any API code runs, and are sent as `application/json` with **no** **`errorCode`**: a 400 for a body that is missing or is not valid JSON, and a 415 for a body that is not `application/json`. Both still carry `correlationId` and `instance`.
+        
+    - **Times** All instants are UTC, RFC 3339, suffix `Z` (`format: date-time`).
+        
+    - **Enums** travel as names, never numbers.
+        
+    - **Authentication** Each operation declares its own requirement: one that needs a bearer access token lists `security: [{BearerAuth: []}]`. There is deliberately no document-wide `security` block, because Postman's importer would apply it to every request and ignore the per-operation `security: []` overrides. Sign-in, refresh and sign-out are anonymous and carry `security: []`. The API itself requires a token on every endpoint not marked anonymous, so every operation added later must list `security: [{BearerAuth: []}]`; an operation without it would be documented as anonymous.
+        
+    - **Tokens** The access token lives 15 minutes and the refresh token 7 days by default (AUTH-02); both are configuration. `AuthResponse` reports when the access token expires.
+        
+    - **Correlation** Every response carries an `X-Correlation-ID` header. A caller may send its own (at most 64 letters, digits, `-` or `_`); otherwise the API generates one. Every problem body repeats it as `correlationId`.
+        
+    - **Errors** Clients switch on `errorCode`, never on the message. When `errorCode` is absent, fall back to the HTTP status.
+        
+
+    Contact Support:  
+    Name: Andrew Strelke
+servers:
+  - url: '{scheme}://{host}'
+    description: Any AssetHub instance. The defaults point at a local development instance.
+    variables:
+      scheme:
+        default: https
+        enum:
+          - http
+          - https
+      host:
+        default: localhost:7001
+        description: Host name and port of the instance.
+paths:
+  /api/auth/login:
+    post:
+      summary: Exchange credentials for a token pair
+      security: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken:
+                    type: string
+                    description: A JWT. Lives 15 minutes by default (AUTH-02).
+                  refreshToken:
+                    type: string
+                    description: Single-use. Lives 7 days by default (AUTH-02). Exists in this response body and nowhere else; only its SHA-256 hash is stored.
+                  expiresUtc:
+                    type: string
+                    description: When the access token expires.
+                    format: date-time
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      email:
+                        type: string
+                        format: email
+                      fullName:
+                        type: string
+                      department:
+                        type: string
+                      isActive:
+                        type: boolean
+                      roles:
+                        type: array
+                        items:
+                          type: string
+                          description: The fixed set of roles.
+                          enum:
+                            - Administrator
+                            - AssetManager
+                            - Technician
+                            - Viewer
+                      lastLoginUtc:
+                        type: string
+                        format: date-time
+                    required:
+                      - id
+                      - email
+                      - fullName
+                      - isActive
+                      - roles
+                required:
+                  - accessToken
+                  - refreshToken
+                  - expiresUtc
+                  - user
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwYjhmM2MyYSJ9.4mQx9cK2T8
+                refreshToken: q8Zr2mVt0kLw3nYe6pHs1bJd9fGc4xAu
+                expiresUtc: '2026-12-12T09:15:00Z'
+                user:
+                  id: 0b8f3c2a-7d41-4e9a-9c55-1f2e3d4c5b6a
+                  email: andrew.strelke@assethub.local
+                  fullName: Andrew Strelke
+                  department: IT
+                  isActive: true
+                  roles:
+                    - Administrator
+                  lastLoginUtc: '2026-12-11T16:42:00Z'
+        '400':
+          description: 'Bad Request. Either the body fails validation (`application/problem+json`, `errorCode: validation_failed`, `errors` keyed by field), or it is missing or not valid JSON and the framework rejects it first (`application/json`, no `errorCode`).'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1'
+                title: One or more validation errors occurred.
+                status: 400
+                instance: /api/auth/login
+                errorCode: validation_failed
+                correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+                errors:
+                  Email:
+                    - That does not look like an email address.
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1'
+                title: One or more validation errors occurred.
+                status: 400
+                instance: /api/auth/login
+                correlationId: 527045bf02754850964a8f40eb34da4d
+                errors:
+                  '':
+                    - A non-empty request body is required.
+                  request:
+                    - The request field is required.
+        '401':
+          description: Unauthorized
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              examples:
+                wrongCredentials:
+                  summary: Wrong password, unknown email or deactivated account
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/login
+                    detail: Email or password is incorrect.
+                    errorCode: unauthenticated
+                    correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+                accountLocked:
+                  summary: Sign-in during a lockout
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/login
+                    detail: This account is temporarily locked. Try again later.
+                    errorCode: unauthenticated
+                    correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+        '415':
+          description: 'Unsupported Media Type, raised by the framework: the body''s `Content-Type` is not `application/json`. Sent as `application/json` (not `application/problem+json`) and without `errorCode`.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.16'
+                title: Unsupported Media Type
+                status: 415
+                instance: /api/auth/login
+                correlationId: 11332fd5dcb14cd0ab8a44a15a09ccac
+        '500':
+          description: 'Internal Server Error. A defect: the full exception is logged at Error level with this correlation id, and the client gets a generic message.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://httpstatuses.io/500'
+                title: An unexpected error occurred
+                status: 500
+                instance: /api/auth/login
+                detail: Something went wrong. Quote correlation id 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0 when reporting this.
+                errorCode: unexpected_error
+                correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+      tags:
+        - api
+        - auth
+        - login
+      description: |
+        AUTH-01. A wrong password, an unknown email and a deactivated account all return the **identical** 401 (status, `errorCode` and message), so the response cannot be used to enumerate accounts. A malformed body is a 400 validation failure, not a 401: that distinction is safe because it reveals nothing about whether the account exists.
+
+        No password complexity rule is applied here. Rejecting a short password at sign-in would tell an attacker their guess was not worth trying.
+
+        After 5 consecutive failures the account locks for 15 minutes; a successful sign-in resets the count. A sign-in during the lockout is a 401 with the same `errorCode` (`unauthenticated`) and a different message. AUTH-01 records why revealing a locked account is accepted. Unknown emails never lock.
+
+        A success stamps `lastLoginUtc` and writes a `LoggedIn` audit entry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 200
+                  format: email
+                password:
+                  type: string
+                  minLength: 1
+                  description: No complexity rule at sign-in (AUTH-01).
+              required:
+                - email
+                - password
+            example:
+              email: andrew.strelke@assethub.local
+              password: Tr0mbone-shelf!
+  /api/auth/refresh:
+    post:
+      summary: Rotate a refresh token for a new pair
+      security: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken:
+                    type: string
+                    description: A JWT. Lives 15 minutes by default (AUTH-02).
+                  refreshToken:
+                    type: string
+                    description: Single-use. Lives 7 days by default (AUTH-02). Exists in this response body and nowhere else; only its SHA-256 hash is stored.
+                  expiresUtc:
+                    type: string
+                    description: When the access token expires.
+                    format: date-time
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      email:
+                        type: string
+                        format: email
+                      fullName:
+                        type: string
+                      department:
+                        type: string
+                      isActive:
+                        type: boolean
+                      roles:
+                        type: array
+                        items:
+                          type: string
+                          description: The fixed set of roles.
+                          enum:
+                            - Administrator
+                            - AssetManager
+                            - Technician
+                            - Viewer
+                      lastLoginUtc:
+                        type: string
+                        format: date-time
+                    required:
+                      - id
+                      - email
+                      - fullName
+                      - isActive
+                      - roles
+                required:
+                  - accessToken
+                  - refreshToken
+                  - expiresUtc
+                  - user
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIwYjhmM2MyYSJ9.4mQx9cK2T8
+                refreshToken: Wn5cR7tY2pLq9sDf4hJk8mXv1bZg6aEu
+                expiresUtc: '2026-12-12T09:29:00Z'
+                user:
+                  id: 0b8f3c2a-7d41-4e9a-9c55-1f2e3d4c5b6a
+                  email: andrew.strelke@assethub.local
+                  fullName: Andrew Strelke
+                  department: IT
+                  isActive: true
+                  roles:
+                    - Administrator
+                  lastLoginUtc: '2026-12-12T09:00:00Z'
+        '400':
+          description: 'Bad Request, raised by the framework before validation runs: the body is missing or is not valid JSON. Sent as `application/json` (not `application/problem+json`) and without `errorCode`. The keys in `errors` are the framework''s, not field names: `request`, `""` or a JSON path such as `$.email`.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1'
+                title: One or more validation errors occurred.
+                status: 400
+                instance: /api/auth/refresh
+                correlationId: 527045bf02754850964a8f40eb34da4d
+                errors:
+                  '':
+                    - A non-empty request body is required.
+                  request:
+                    - The request field is required.
+        '401':
+          description: Unauthorized
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              examples:
+                missing:
+                  summary: No refresh token in the body
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/refresh
+                    detail: A refresh token is required.
+                    errorCode: unauthenticated
+                    correlationId: 9a1d3e5f7b2c4e6a8d0f1b3c5e7a9d2f
+                unknown:
+                  summary: No token with this hash exists
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/refresh
+                    detail: Invalid refresh token.
+                    errorCode: unauthenticated
+                    correlationId: 9a1d3e5f7b2c4e6a8d0f1b3c5e7a9d2f
+                reusedOrDeactivated:
+                  summary: Token already rotated (every session revoked), or its user is deactivated
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/refresh
+                    detail: That refresh token is not valid
+                    errorCode: unauthenticated
+                    correlationId: 9a1d3e5f7b2c4e6a8d0f1b3c5e7a9d2f
+                expired:
+                  summary: Token past its expiry
+                  value:
+                    type: 'https://httpstatuses.io/401'
+                    title: Unauthorized
+                    status: 401
+                    instance: /api/auth/refresh
+                    detail: That refresh token has expired
+                    errorCode: unauthenticated
+                    correlationId: 9a1d3e5f7b2c4e6a8d0f1b3c5e7a9d2f
+        '415':
+          description: 'Unsupported Media Type, raised by the framework: the body''s `Content-Type` is not `application/json`. Sent as `application/json` (not `application/problem+json`) and without `errorCode`.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.16'
+                title: Unsupported Media Type
+                status: 415
+                instance: /api/auth/refresh
+                correlationId: 11332fd5dcb14cd0ab8a44a15a09ccac
+        '500':
+          description: 'Internal Server Error. A defect: the full exception is logged at Error level with this correlation id, and the client gets a generic message.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://httpstatuses.io/500'
+                title: An unexpected error occurred
+                status: 500
+                instance: /api/auth/refresh
+                detail: Something went wrong. Quote correlation id 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0 when reporting this.
+                errorCode: unexpected_error
+                correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+      tags:
+        - api
+        - auth
+        - refresh
+      description: |
+        AUTH-02, RULE-23. Refresh tokens are single-use. A valid presentation returns a **new** pair and marks the presented token revoked and replaced by the new one.
+
+        Presenting the same token twice is treated as theft, not as a mistake: the second presentation is refused **and revokes every refresh token belonging to that user**, ending all their sessions. It is logged at warning level with the client IP.
+
+        A missing token, an expired token, a token belonging to a deactivated user and a token that does not exist are all refused with a 401 and `errorCode: unauthenticated`. Only the message differs.
+
+        The plaintext token exists in this response body and nowhere else in the system; at rest it is only ever a SHA-256 hash.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Used by both `/api/auth/refresh` and `/api/auth/logout`.
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+              required:
+                - refreshToken
+            example:
+              refreshToken: q8Zr2mVt0kLw3nYe6pHs1bJd9fGc4xAu
+  /api/auth/logout:
+    post:
+      summary: Revoke the presented refresh token
+      security: []
+      responses:
+        '204':
+          description: No Content
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+        '400':
+          description: 'Bad Request, raised by the framework before validation runs: the body is missing or is not valid JSON. Sent as `application/json` (not `application/problem+json`) and without `errorCode`. The keys in `errors` are the framework''s, not field names: `request`, `""` or a JSON path such as `$.email`.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1'
+                title: One or more validation errors occurred.
+                status: 400
+                instance: /api/auth/logout
+                correlationId: 527045bf02754850964a8f40eb34da4d
+                errors:
+                  '':
+                    - A non-empty request body is required.
+                  request:
+                    - The request field is required.
+        '415':
+          description: 'Unsupported Media Type, raised by the framework: the body''s `Content-Type` is not `application/json`. Sent as `application/json` (not `application/problem+json`) and without `errorCode`.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://tools.ietf.org/html/rfc9110#section-15.5.16'
+                title: Unsupported Media Type
+                status: 415
+                instance: /api/auth/logout
+                correlationId: 11332fd5dcb14cd0ab8a44a15a09ccac
+        '500':
+          description: 'Internal Server Error. A defect: the full exception is logged at Error level with this correlation id, and the client gets a generic message.'
+          headers:
+            X-Correlation-ID:
+              description: The request's correlation id. Also on every log line for the request and on any audit entry it writes.
+              schema:
+                type: string
+                maxLength: 64
+              example: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+          content:
+            application/problem+json:
+              schema:
+                description: 'Every failure has this shape.'
+                type: object
+                properties:
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: integer
+                  detail:
+                    type: string
+                    description: Safe to show a user. Never a stack trace or SQL.
+                  instance:
+                    type: string
+                    description: The request path.
+                  errorCode:
+                    description: Present on every failure the API raises itself. Absent on the framework's own 400 (missing or unreadable body) and 415 (wrong `Content-Type`).
+                    allOf:
+                      - type: string
+                        description: 'The stable error codes raised by this slice. Clients switch on these, never on the message.'
+                        enum:
+                          - validation_failed
+                          - unauthenticated
+                          - unexpected_error
+                  correlationId:
+                    type: string
+                    description: Same value as the X-Correlation-ID response header.
+                  errors:
+                    type: object
+                    description: 'Present on `validation_failed` only. Every failing field''s messages, keyed by field name.'
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - type
+                  - title
+                  - status
+                  - correlationId
+              example:
+                type: 'https://httpstatuses.io/500'
+                title: An unexpected error occurred
+                status: 500
+                instance: /api/auth/logout
+                detail: Something went wrong. Quote correlation id 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0 when reporting this.
+                errorCode: unexpected_error
+                correlationId: 5f0c2b9e8a7d4c1fb3e6a9d2c4b7e1f0
+      tags:
+        - api
+        - auth
+        - logout
+      description: |
+        AUTH-03. Revokes the presented refresh token. Signing out with a missing token, or one the system does not recognize, **succeeds silently**: there is nothing to revoke and nothing worth telling the caller. This endpoint therefore has no 401 or 404. Its only 400 is the framework's, for a body that is missing or not valid JSON (an empty `refreshToken` in a valid body is still a 204).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Used by both `/api/auth/refresh` and `/api/auth/logout`.
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+              required:
+                - refreshToken
+            example:
+              refreshToken: Wn5cR7tY2pLq9sDf4hJk8mXv1bZg6aEu
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token (15 minutes by default, AUTH-02) from `/api/auth/login` or `/api/auth/refresh`. Referenced per operation; there is no document-wide `security` block.
