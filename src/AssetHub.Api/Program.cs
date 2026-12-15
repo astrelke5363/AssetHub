@@ -6,6 +6,7 @@ using AssetHub.Api.Security;
 using AssetHub.Application;
 using AssetHub.Application.Abstractions;
 using AssetHub.Infrastructure;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Models;
 using Serilog;
 
@@ -67,6 +68,13 @@ try
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration);
 
+    // ---- Authentication and authorization ---------------------------------------------
+
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+    builder.Services.ConfigureOptions<ConfigureJwtBearerOptions>();
+
+    builder.Services.AddAuthorizationBuilder().AddAssetHubPolicies();
+
     // ---- CORS -------------------------------------------------------------------------
 
     const string WebClientCorsPolicy = "web-client";
@@ -81,7 +89,7 @@ try
         policy.WithOrigins(allowedOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders(CorrelationIdMiddleware.HeaderName);
+            .WithExposedHeaders(CorrelationIdMiddleware.HeaderName, "X-Token-Expired");
     }));
 
     // ---- OpenAPI ----------------------------------------------------------------------
@@ -89,12 +97,26 @@ try
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(options =>
     {
-        options.SwaggerDoc("v1", new OpenApiInfo
-        {
-            Title = "AssetHub API",
-            Version = "v1",
-            Description = "The AssetHub API provides endpoints for managing assets, users, and related resources."
-        });
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "AssetHub API",
+        Version = "v1",
+        Description = "The AssetHub API provides endpoints for managing assets, users, and related resources."
+    });
+
+    var scheme = new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Paste the accessToken from POST /api/auth/login. Swagger adds the Bearer prefix.",
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+    };
+
+    options.AddSecurityDefinition("Bearer", scheme);
+    options.AddSecurityRequirement( new OpenApiSecurityRequirement { [scheme] = [] });
     });
 
     // ---- Pipeline ---------------------------------------------------------------------
@@ -146,6 +168,9 @@ try
     }
 
     app.UseCors(WebClientCorsPolicy);
+
+    app.UseAuthentication();
+    app.UseAuthorization();
 
     app.MapControllers();
 

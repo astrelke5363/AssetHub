@@ -29,7 +29,7 @@ internal sealed class RefreshTokenRepository: DapperRepositoryBase, IRefreshToke
     public async Task InsertAsync(RefreshToken token, CancellationToken cancellationToken = default)
     {
         const string sql = """
-            INSERT INTO dbo.RefreshTokens (UserId, TokenHash, ExpiresUtc, CreatedUtc, CreatedByIp
+            INSERT INTO dbo.RefreshTokens (UserId, TokenHash, ExpiresUtc, CreatedUtc, CreatedByIp)
             VALUES (@UserId, @TokenHash, @ExpiresUtc, @CreatedUtc, @CreatedByIp);
             """;
 

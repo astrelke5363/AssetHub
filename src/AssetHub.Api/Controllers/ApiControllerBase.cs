@@ -8,7 +8,7 @@ namespace AssetHub.Api.Controllers;
  * and the response types the error handler can produce
  */
 [ApiController]
-[Route("api/[controller]")]
+[Authorize]
 [Produces("application/json")]
 [ProducesResponseType(StatusCodes.Status400BadRequest, Type = typeof(ValidationProblemDetails))]
 [ProducesResponseType(StatusCodes.Status401Unauthorized, Type = typeof(ProblemDetails))]

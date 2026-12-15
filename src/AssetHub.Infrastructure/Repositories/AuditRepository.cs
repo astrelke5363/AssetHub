@@ -16,7 +16,7 @@ internal sealed class AuditRepository : DapperRepositoryBase, IAuditRepository
         const string sql = """
             INSERT INTO dbo.AuditLog
             (EntityType, EntityId, Action, Summary, Changes, PerformedByUserId, PerformedByUserName, CorrelationId, OccurredUtc)
-            VALUES (@EntityType, @EntityId, @Action, @Summary, @Changes, @PerforedByUserId, @PerformedByUserName, @CorrelationId, @OccurredUtc);
+            VALUES (@EntityType, @EntityId, @Action, @Summary, @Changes, @PerformedByUserId, @PerformedByUserName, @CorrelationId, @OccurredUtc);
             """;
 
         var connection = await ConnectionAsync(cancellationToken);
