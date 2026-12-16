@@ -33,6 +33,7 @@ builder.Services.AddMudServices(config =>
     config.SnackbarConfiguration.VisibleStateDuration = 5000;
 });
 
+builder.Services.AddScoped<TokenStore>();
 builder.Services.AddScoped<JwtAuthenticationStateProvider>();
 
 /*
@@ -45,5 +46,22 @@ builder.Services.AddScoped<AuthenticationStateProvider>(sp =>
     sp.GetRequiredService<JwtAuthenticationStateProvider>());
 
 builder.Services.AddAuthorizationCore();
+
+builder.Services.AddTransient<AuthorizedHttpHandler>();
+
+/*
+ * The plain client is used by the token-refresh path, which must not go through the
+ * handler that triggers refresh.
+ */
+builder.Services.AddHttpClient(ApiClient.UnauthenticatedClientName, client =>
+    client.BaseAddress = new Uri(apiBaseUrl));
+
+builder.Services
+    .AddHttpClient(ApiClient.AuthenticatedClientName, client =>
+    client.BaseAddress = new Uri(apiBaseUrl))
+    .AddHttpMessageHandler<AuthorizedHttpHandler>();
+
+builder.Services.AddScoped(sp => new ApiClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(ApiClient.AuthenticatedClientName)));
 
 await builder.Build().RunAsync();

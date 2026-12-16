@@ -1,6 +1,8 @@
 @inherits LayoutComponentBase
 @inject NavigationManager Navigation
 @inject JwtAuthenticationStateProvider AuthStateProvider
+@inject TokenStore Tokens
+@inject ApiClient Api
 
 <MudLayout>
 
@@ -67,13 +69,28 @@
 
 	private async Task SignOutAsync()
 	{
+		/*
+		* Best-effort server-side revocation. If the API is unreachable the local tokens are
+		* still cleared, so the user is signed out of this browser either way.
+		 */
 		try {
-			await AuthStateProvider.SignOutAsync();
-			Navigation.NavigateTo("login", forceLoad: false);
+			var refreshToken = await Tokens.GetRefreshTokenAsync();
+
+			if (!string.IsNullOrWhiteSpace(refreshToken))
+			{
+				await Api.LogoutAsync(refreshToken);
+			}
+		}
+		catch (ApiException)
+		{
+			// Ignore deliberately
 		}
 		catch (HttpRequestException)
 		{
-			
+			// Ignore deliberately
 		}
+
+		await AuthStateProvider.SignOutAsync();
+		Navigation.NavigateTo("login", forceLoad: false);
 	}	
 }

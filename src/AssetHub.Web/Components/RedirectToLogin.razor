@@ -6,7 +6,7 @@
 		var returnUrl = Navigation.ToBaseRelativePath(Navigation.Uri);
 
 		//Avoid a redirect loop if this somehow renders while already on the login page.
-		if (!returnUrl.StartsWith("login", StringComparison.OrdinalIgnoreCase))
+		if (returnUrl.StartsWith("login", StringComparison.OrdinalIgnoreCase))
 		{
 			return;
 		}
