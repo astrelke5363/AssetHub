@@ -1,0 +1,12 @@
+@*
+	Chrome-free layout for the login page: no app bar, no nav drawer, since neither is
+	menaingful before sign-in. MudLayout is still required so MudBlazor's providers
+	positions correctly.
+*@
+@inherits LayoutComponentBase
+
+<MudLayout>
+	<MudMainContent>
+		@Body
+	</MudMainContent>
+</MudLayout>

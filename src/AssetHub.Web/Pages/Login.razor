@@ -1,0 +1,145 @@
+@page "/login"
+@using AssetHub.Contracts.Identity;
+@layout EmptyLayout
+@inject ApiClient Api
+@inject JwtAuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Sign in - AssetHub</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="mt-16">
+	<MudPaper Elevation="3" Class="pa-8">
+
+		<div class="d-flex flex-column align-center mb-6">
+			<MudIcon Icon="@Icons.Material.Filled.Inventory2" Color="Color.Primary"
+			Size="Size.Large" />
+			<MudText Typo="Typo.h5" Class="mt-2">AssetHub</MudText>
+			<MudText Typo="Typo.body2" Color="Color.Secondary">Equipment and asset management</MudText>
+		</div>
+
+		<EditForm Model="_model" OnValidSubmit="SignInAsync">
+			<DataAnnotationsValidator />
+
+			<MudTextField @bind-Value="_model.Email"
+			Label="Email"
+			InputType="InputType.Email"
+			Variant="Variant.Outlined"
+			Immediate="false"
+			Disabled="_busy"
+			Class="mb-4"
+			AutoFocus="true"
+			For="@(() => _model.Email)"/>
+
+			<MudTextField @bind-Value="_model.Password"
+			Label="Password"
+			InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+			Adornment="Adornment.End"
+			AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+			OnAdornmentClick="@(() => _showPassword = !_showPassword)"
+			AdornmentAriaLabel="Show password"
+			Variant="Variant.Outlined"
+			Disabled="_busy"
+			Class="mb-4"
+			For="@(() => _model.Password)"/>
+
+			@if (_error is not null)
+			{
+				<MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+			}
+
+			<MudButton ButtonType="ButtonType.Submit"
+			Variant="Variant.Filled"
+			Color="Color.Primary"
+			FullWidth="true"
+			Size="Size.Large"
+			Disabled="_busy">
+				@if(_busy)
+				{
+					<MudProgressCircular Class="mr-2" Size="Size.Small" Indeterminate="true" />
+					<span>Signing in...</span>
+				}
+				else
+				{
+					<span>Sign in</span>
+				}
+			</MudButton>
+		</EditForm>
+
+	</MudPaper>
+</MudContainer>
+
+@code {
+	[SupplyParameterFromQuery]
+	private string? ReturnUrl { get; set; }
+
+	private readonly LoginModel _model = new();
+	private bool _busy;
+	private bool _showPassword;
+	private string? _error;
+
+	private async Task SignInAsync()
+	{
+		_busy = true;
+		_error = null;
+
+		try
+		{
+			var response = await Api.LoginAsync(new LoginRequest
+			{
+				Email = _model.Email.Trim(),
+				Password = _model.Password
+			});
+
+			await AuthStateProvider.SignInAsync(response);
+
+			Snackbar.Add($"Welcome back, {response.User.FullName}.", Severity.Success);
+
+			// Only relative paths are honored, so a crafted returnUrl cannot bounce the user
+			// to an external site after a successful sign-in.
+			var target = SafeReturnTarget();
+
+			Navigation.NavigateTo(target, forceLoad: false);
+		}
+		catch (ApiException ex)
+		{
+			_error = ex.Message;
+		}
+		catch (HttpRequestException)
+		{
+			_error = "Could not reach the AssetHub API. Check that it is running.";
+		}
+		finally
+		{
+			_busy = false;
+		}
+	}
+
+	//Local form model so the shared contract is not annotated for the UI
+	private sealed class LoginModel
+	{
+		[System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your email address.")]
+		[System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "Enter a valid email address.")]
+		public string Email { get; set; } = string.Empty;
+
+		[System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Enter your password.")]
+		public string Password { get; set; } = string.Empty;
+	}
+
+	private string SafeReturnTarget()
+	{
+		if (string.IsNullOrWhiteSpace(ReturnUrl))
+		{
+			return string.Empty;
+		}
+		if (!Uri.TryCreate(new Uri(Navigation.BaseUri), ReturnUrl, out var resolved))
+		{
+			return string.Empty;
+		}
+
+		//Only targets inside this app are honored; anything else (another site, javascript:) goes to the dashboard.
+		return resolved.AbsoluteUri.StartsWith(Navigation.BaseUri, StringComparison.OrdinalIgnoreCase)
+			? Navigation.ToBaseRelativePath(resolved.AbsoluteUri)
+			: string.Empty;
+	}
+}
