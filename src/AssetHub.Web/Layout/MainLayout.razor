@@ -64,7 +64,7 @@
 			.Select(c => c.Value)
 			.ToList();
 
-		return roles.Count == 0 ? "No roles assigned" : string.Join(",", roles);
+		return roles.Count == 0 ? "No roles assigned" : string.Join(", ", roles);
 	}
 
 	private async Task SignOutAsync()

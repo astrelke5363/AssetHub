@@ -3,9 +3,9 @@
 | **Document** | 02 — Requirements & Acceptance Criteria |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.04 |
+| **Version** | 0.05 |
 | **Date Created** | 2026-09-08 |
-| **Date Updated** | 2026-12-12 |
+| **Date Updated** | 2026-12-22 |
 ---
 
 ## 1. How to read this
@@ -51,7 +51,8 @@ A user exchanges their email and password for a short-lived access token and a l
 - **AC** No password strength rules are applied at sign-in. Rejecting a short password at sign-in would tell an attacker their guess was not worth trying.
 - **AC** A successful sign-in records the time against the user (`LastLoginUtc`) and writes a `LoggedIn` entry to the audit trail with the client IP. Both are written in one transaction with the new refresh token, so either all three land or none does.
 - **AC** A signed-out visitor who opens a page is sent to sign-in, and the page they asked for is kept as `returnUrl`.
-- **AC** After signing in, the user goes to `returnUrl` if it is a relative path, otherwise to the dashboard. An absolute URL is ignored so a crafted link cannot send the user to another site.
+- **AC** After signing in, the user goes to `returnUrl` if it points to a page inside the app, otherwise to the dashboard. A link to another site, a protocol-relative link (`//host`) and a `javascript:` URL are all ignored, so a crafted link cannot send the user to another site or run script.
+- **AC** The sign-in form checks the fields before sending anything, and shows each message under its field: "Enter your email address.", "Enter a valid email address." and "Enter your password." A failed sign-in is shown in an error alert above the button, and an API that cannot be reached shows "Could not reach the AssetHub API. Check that it is running."
 
 **AUTH-02 — Stay signed in.**
 The access token is deliberately short-lived; the refresh token carries the session.
@@ -65,7 +66,7 @@ The access token is deliberately short-lived; the refresh token carries the sess
 
 **AUTH-03 — Sign out.**
 
-- **AC** Sign out is available from the user menu and from the header.
+- **AC** Sign out is a button in the header, next to the signed-in user's name.
 - **AC** Signing out revokes the presented refresh token. Signing out with a token the system does not recognize succeeds silently, because there is nothing to revoke and nothing worth telling the caller.
 - **AC** The client always clears its stored tokens and returns to sign-in, even if the sign-out request fails.
 
@@ -78,7 +79,7 @@ The access token is deliberately short-lived; the refresh token carries the sess
 
 **AUTH-05 — See who I am.**
 
-- **AC** The user menu shows the signed-in user's name, email and role.
+- **AC** The header shows the signed-in user's full name. Hovering over it shows their roles, separated by commas, or "No roles assigned" if they hold none.
 
 **AUTH-06 — Pages I can't open.**
 
@@ -199,13 +200,25 @@ The access token is deliberately short-lived; the refresh token carries the sess
 - **AC** A rule that must hold when two requests arrive at once is backed by the database (a
   constraint or unique index), not only by an application check. For example, the asset tag is checked first so the error can name it, but the unique index is what guarantees it. See `rule-validation-tiers-diagram.png`.
 
+**NFR-06 — The schema is versioned and applied deterministically.**
+
+- **AC** Schema changes are numbered SQL scripts. Each runs once, in name order, and the database records which have run, so running the migration again changes nothing.
+- **AC** Migration is a separate job that runs to completion before the API starts. The API never migrates at startup, where two instances starting together would race each other.
+- **AC** The migration creates the database if it does not exist, and waits for SQL Server to accept connections rather than failing on the first attempt.
+- **AC** The four roles are seeded by a migration script with fixed ids. Running it again neither duplicates nor changes them.
+- **AC** The initial administrator is created at API startup, not by a script, because only Identity can produce a valid password hash. When no user has the configured administrator email, startup creates one named "System Administrator", in the Administrator role, with the configured password, and logs a warning to change that password. When the email already exists, startup changes nothing.
+- **AC** Seeding at startup is off in the base configuration, which holds no administrator password, and is turned on per environment. If seeding is on and the administrator has to be created but no password is configured, the API refuses to start and names the missing setting.
+- **AC** Baseline reference data and demo data are *TBD*. They arrive with the slices that build their tables.
+
 Everything else is *TBD*.
 
 ---
 
 ## 6. Error contract
 
-Every failure comes back as `application/problem+json` carrying a stable `errorCode`. Clients switch on the code; they never parse the message.
+Every failure the API raises itself comes back as `application/problem+json` carrying a stable `errorCode`. Clients switch on the code; they never parse the message.
+
+Two failures are raised by the framework before any API code runs, and are sent as `application/json` with no `errorCode`: a 400 for a request body that is missing or is not valid JSON, and a 415 for a body that is not `application/json`. The API contract documents both.
 
 Every failure also carries a `correlationId`. It is the same id the API returns in the `X-Correlation-ID` response header, writes on every log line for the request, and stores on audit entries, so a reported error can be traced to its request.
 

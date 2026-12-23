@@ -5,11 +5,11 @@
 |**Document**|Architecture \& Design Practices|
 |**Product**|AssetHub|
 |**Owner**|Andrew Strelke|
-|**Version**|0.1|
+|**Version**|0.2|
 |**Date Created**|2026-11-03|
-|**Date Updated**|2026-12-12|
+|**Date Updated**|2026-12-22|
 
-\---
+---
 
 ## 1\. Purpose
 
@@ -17,7 +17,7 @@ This document records the architecture planned for AssetHub before the accounts-
 
 It sits alongside Requirements (what the system must do) and Data model and API contract (what it stores and exposes). Requirement ids such as `AUTH-02` refer to 02 Requirements.
 
-\---
+---
 
 ## 2\. System overview
 
@@ -28,7 +28,7 @@ AssetHub has three runtime parts and one deployment step. See SystemOverview.png
 * **Database.** SQL Server, reached only through the API.
 * **Migrator.** Applies schema scripts as its own step, never as a side effect of the API starting.
 
-\---
+---
 
 ## 3\. Solution structure
 
@@ -55,7 +55,7 @@ The solution follows Clean Architecture: dependencies point inward, toward the b
 * **The client references Contracts only.** It cannot reach business logic or the database. The API boundary is the only way in, which keeps the API contract honest.
 * **Each class has one reason to change.** For example, `CorrelationIdMiddleware` only assigns ids, `GlobalExceptionHandler` only shapes errors, and `ValidationFilter` only runs validators.
 
-\---
+---
 
 ## 4\. Presentation layer: client
 
@@ -68,7 +68,7 @@ The client is written in C# with Blazor WebAssembly and runs entirely in the bro
 * `App.razor` hosts `MudThemeProvider` (the AssetHub theme), `MudPopoverProvider`, `MudDialogProvider` and `MudSnackbarProvider`.
 * Snackbars (toasts) are configured once in `Program.cs`: bottom-right, newest on top, duplicates suppressed and 5 seconds visible.
 
-Routing uses `<Router>` and `<AuthorizeRouteView>` inside `<CascadingAuthenticationState>`. A page marked `\\\[Authorize]` shows `<RedirectToLogin>` to a signed-out visitor, keeping the requested page as `returnUrl` (`AUTH-01`), and a "not authorized" message to a signed-in user without the role (`AUTH-06`).
+Routing uses `<Router>` and `<AuthorizeRouteView>` inside `<CascadingAuthenticationState>`. A page marked `[Authorize]` shows `<RedirectToLogin>` to a signed-out visitor, keeping the requested page as `returnUrl` (`AUTH-01`), and a "not authorized" message to a signed-in user without the role (`AUTH-06`).
 
 ### 4.2 ApiClient
 
@@ -94,7 +94,7 @@ A `DelegatingHandler` on the authenticated `HttpClient` attaches the bearer toke
 * **No recursion.**
 
   * The refresh call uses a separate named `HttpClient` without this handler. Going through the handler would recurse into it and deadlock on the semaphore.
-  * Requests to `/api/auth/\\\*` skip the token logic, except change password, which needs the caller's token.
+  * Requests to `/api/auth/*` skip the token logic, except change password, which needs the caller's token.
 * **One retry only.** A second 401 after a successful refresh means the problem is not the token. The handler then signs the user out and sends them to sign-in with `returnUrl`, rather than looping.
 * **Retries need a copy.** An `HttpRequestMessage` cannot be sent twice, so the handler clones the request, buffering its body, before retrying.
 
@@ -114,24 +114,24 @@ A custom `AuthenticationStateProvider` builds the user's identity from the store
 * **The alternative.** An HttpOnly cookie would hide the tokens from scripts, but it needs the API and the client on the same site and brings CSRF handling with it. Keeping tokens only in memory avoids storage but signs the user out on every page reload.
 * **The choice.** For a standalone WebAssembly client talking to a separate API, bearer tokens in storage are the conventional choice. Access tokens are kept short-lived to limit the window.
 
-\---
+---
 
 ## 5\. Presentation layer: API
 
 ### 5.1 ApiControllerBase
 
-Every controller derives from `ApiControllerBase`, which carries `\\\[ApiController]`, `\\\[Authorize]`, the route convention, `application/json`, and the error response types the handler can produce. It also exposes the caller's IP address, honoring `X-Forwarded-For` behind a proxy; that IP is recorded against issued refresh tokens.
+Every controller derives from `ApiControllerBase`, which carries `[ApiController]`, `[Authorize]`, the route convention, `application/json`, and the error response types the handler can produce. It also exposes the caller's IP address, honoring `X-Forwarded-For` behind a proxy; that IP is recorded against issued refresh tokens.
 
-**Authentication is opt-out (`\\\[AllowAnonymous]`) rather than opt-in.** This applies the fail-safe defaults principle:
+**Authentication is opt-out (`[AllowAnonymous]`) rather than opt-in.** This applies the fail-safe defaults principle:
 
 * **Forgetting an attribute leaves an endpoint locked, not open.** The mistake shows up as a 401 during development, not as a silent hole in production.
-* **The public surface is easy to list.** Searching for `\\\[AllowAnonymous]` lists every public endpoint; today that is sign-in, refresh and sign-out.
+* **The public surface is easy to list.** Searching for `[AllowAnonymous]` lists every public endpoint; today that is sign-in, refresh and sign-out.
 
 ### 5.2 GlobalExceptionHandler
 
 One `IExceptionHandler` serves the whole API, registered with `AddExceptionHandler` and `UseExceptionHandler`.
 
-* **One error shape.** Controllers contain no try/catch. Every error, expected or not, comes back in the same shape: RFC 9457 `application/problem+json` with `errorCode` and `correlationId` extensions. `AddProblemDetails` and `UseStatusCodePages` give framework-generated errors (unmatched route, bad content type) the same shape.
+* **One error shape.** Controllers contain no try/catch. Every error the API raises, expected or not, comes back in the same shape: RFC 9457 `application/problem+json` with `errorCode` and `correlationId` extensions. `AddProblemDetails` and `UseStatusCodePages` give framework-generated errors (unmatched route, wrong method, bad content type, unreadable body) a ProblemDetails body with `correlationId` too, but those carry no `errorCode`. The 400 for a missing or unreadable body and the 415 for a wrong content type are sent as `application/json`, and the API contract documents both.
 * **The split that matters: expected outcome or defect.**
 
   * **A `DomainException` is an expected outcome.** Its message is safe to show a user. It maps to a specific status code: 401 for invalid credentials, 403 forbidden, 404 not found, 409 for duplicate or business-rule conflicts.
@@ -155,7 +155,7 @@ Request validation uses **FluentValidation**: one `AbstractValidator<T>` per req
 
 The first middleware in the pipeline gives every request a correlation id.
 
-* **It accepts the caller's id only if safe.** It reuses an `X-Correlation-ID` header when the value is at most 64 characters of letters, digits, `-` and `\\\_`. Otherwise it generates a new id.
+* **It accepts the caller's id only if safe.** It reuses an `X-Correlation-ID` header when the value is at most 64 characters of letters, digits, `-` and `_`. Otherwise it generates a new id.
 * **It echoes the id and logs with it.** The id is returned in the response header and pushed onto the Serilog log context, so every log line for the request carries it.
 
 **The id also lands on audit rows.** That is what makes it possible to go from "this row changed" to the exact request and its log trail (`AUDIT-01`).
@@ -181,9 +181,9 @@ Bearer-token validation is configured by a class implementing `IConfigureNamedOp
 
 Authorization uses named policies (`assets:read`, `assets:dispose`, `users:manage`, ...) registered in one place with `AddAuthorizationBuilder`.
 
-**Controllers reference a policy name, never a role list.** When "who may dispose of an asset" changes, it changes in one place, not across a dozen `\\\[Authorize(Roles = ...)]` attributes that are easy to update inconsistently. Policy names are constants, so a typo fails at compile time.
+**Controllers reference a policy name, never a role list.** When "who may dispose of an asset" changes, it changes in one place, not across a dozen `[Authorize(Roles = ...)]` attributes that are easy to update inconsistently. Policy names are constants, so a typo fails at compile time.
 
-\---
+---
 
 ## 6\. Application and infrastructure layers
 
@@ -200,7 +200,7 @@ Data access uses **Dapper**, a micro-ORM: SQL is written by hand, and Dapper map
 
 Dapper was chosen for:
 
-* **Full control over the SQL.** Constraint-backed rules (`NFR-01`), covering indexes and `STRING\\\_AGG` role lists need it.
+* **Full control over the SQL.** Constraint-backed rules (`NFR-01`), covering indexes and `STRING_AGG` role lists need it.
 * **Low overhead.**
 
 The cost is that Dapper has no session, no change tracker and no migrations.
@@ -269,7 +269,7 @@ The exception travels straight to the global handler. The exception is reserved 
 |Scoped|`DbSession`, `IUnitOfWork`, repositories, Identity stores, `IAuditWriter`, `ITokenService`, `ICurrentUser`, `IAuthService`, validators|One instance per request, sharing the request's connection, transaction and user|
 |Singleton|`IDateTimeProvider`|Stateless|
 
-\---
+---
 
 ## 7\. Security model
 
@@ -325,7 +325,7 @@ Whatever the browser holds can be read or changed by its user: the downloaded as
 
 The API allows an explicit list of client origins from configuration, never any origin. The client sends a bearer token, and a wildcard origin together with credentials is a combination browsers refuse, and would be wrong to allow even if they didn't. The correlation-id and token-expired headers are exposed to the client.
 
-\---
+---
 
 ## 8\. Cross-cutting concerns
 
@@ -357,7 +357,7 @@ Changes are written to an append-only `AuditLog` through `IAuditWriter`.
 
 Services get the current time from `IDateTimeProvider`, not `DateTime.UtcNow`, so time-dependent rules such as token expiry and lockout can be tested. All stored instants are UTC.
 
-\---
+---
 
 ## 9\. Database and migrations
 
@@ -368,21 +368,39 @@ The schema is applied by a separate console app using **DbUp**. It runs as its o
 * **Scripts are embedded resources.** They are compiled into the migrator assembly, so a migrator build cannot drift from the scripts it was built with.
 * **Each script runs once, in order.** DbUp journals every applied script in `dbo.SchemaVersions` and runs each one once, in name order, each in its own transaction. A failed script rolls back alone, and a rerun picks up where it stopped.
 * **Scripts are append-only.** A mistake is fixed with a new script, never by editing one that has already run somewhere.
-* **The connection comes from outside.** The connection string comes from the environment or a command-line argument. The migrator waits for SQL Server to become available, and creates the database if it does not exist.
+* **The connection comes from outside.** The connection string comes from the `ConnectionStrings__AssetHub` environment variable, or from a `--connection=<value>` argument. The migrator waits up to two minutes for SQL Server to accept connections, polling `master` because the application database may not exist yet, and then creates the database if it does not exist.
+* **The exit code is the result.** 0 means the schema is up to date, whether or not scripts ran. A non-zero code means it failed: 1 for no connection string, 2 for SQL Server not available in time, 3 for a failed script, which is named in the output. A container setup or CI step can therefore start the API only after a 0.
 * **Scripts for this slice** (04 Data model, Migration sheet):
 
-  * `0001\\\_CreateSchema.sql`: the identity and audit tables.
-  * `0002\\\_SeedRoles.sql`: the four roles with fixed ids, written as a `MERGE` so re-running is safe.
-* **The initial administrator account is not a script.** Only Identity can produce a valid password hash, so the API creates that account at startup from secrets when it does not already exist.
+  * `0001_CreateSchema.sql`: the identity and audit tables.
+  * `0002_SeedRoles.sql`: the four roles with fixed ids, written as a `MERGE` so re-running is safe.
+* **The initial administrator account is not a script.** Only Identity can produce a valid password hash, so the API creates that account at startup from secrets when it does not already exist (`NFR-06`).
 
-### 9.2 Schema practices
+### 9.2 Seeding at API startup
+
+`DataSeeder` runs once at API startup, in its own DI scope, after the app is built and before it starts taking requests. It creates the account through `UserManager<ApplicationUser>`, so the password is hashed and checked against the password policy exactly as a real user's would be.
+
+* **Settings.** The `Seeding` section binds to `SeedOptions`:
+
+  |Setting|Default|Meaning|
+  |-|-|-|
+  |`Enabled`|`true` in code, `false` in `appsettings.json`|Whether startup seeds at all. Turned on per environment.|
+  |`AdminEmail`|`admin@assethub.local`|The administrator's email, which is also their user name.|
+  |`AdminPassword`|none|The administrator's password. Never given a default, because a default would become the password on every install. Supplied from user secrets locally, or as `Seeding__AdminPassword` elsewhere.|
+
+* **Idempotent.** The seeder looks the email up first and does nothing if it exists, so it is safe on every start.
+* **Fails loudly.** With seeding on, no account for the email and no password configured, the seeder throws and the API does not start. A password that fails the policy stops startup the same way, with Identity's reasons in the message.
+* **Visible.** Creating the account is logged at Warning, as a reminder to change the password before the API is exposed.
+* **Depends on the migrator.** The Administrator role comes from `0002_SeedRoles.sql`, so the migrator must have run first.
+
+### 9.3 Schema practices
 
 * **GUID keys are non-clustered.** User and role ids are GUIDs. Random GUIDs inserted into a clustered key cause page splits and fragmentation, and widen every non-clustered index. So `Users` is clustered on `(CreatedUtc, Id)`, which keeps inserts appending.
 * **Rules that must hold under concurrency are constraints.** That means unique indexes and foreign keys, not only application checks (`NFR-01`, `rule-validation-tiers-diagram.png`).
-* **Covering indexes for hot paths.** For example, `IX\\\_RefreshTokens\\\_UserId INCLUDE (RevokedUtc, ExpiresUtc)` lets revoking every token of a user use the index alone.
+* **Covering indexes for hot paths.** For example, `IX_RefreshTokens_UserId INCLUDE (RevokedUtc, ExpiresUtc)` lets revoking every token of a user use the index alone.
 * **Defaults live in the database.** Where a column has a default (`CreatedUtc`, `IsActive`, `AccessFailedCount`), the database defines it.
 
-\---
+---
 
 ## 10\. Conventions
 
