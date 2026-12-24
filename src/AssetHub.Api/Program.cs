@@ -3,6 +3,7 @@ using AssetHub.Api.ErrorHandling;
 using AssetHub.Api.Filters;
 using AssetHub.Api.Middleware;
 using AssetHub.Api.Security;
+using AssetHub.Api.Seeding;
 using AssetHub.Application;
 using AssetHub.Application.Abstractions;
 using AssetHub.Infrastructure;
@@ -119,6 +120,9 @@ try
     options.AddSecurityRequirement( new OpenApiSecurityRequirement { [scheme] = [] });
     });
 
+    builder.Services.Configure<SeedOptions>(builder.Configuration.GetSection(SeedOptions.SectionName));
+    builder.Services.AddScoped<DataSeeder>();
+
     // ---- Pipeline ---------------------------------------------------------------------
 
     var app = builder.Build();
@@ -173,6 +177,15 @@ try
     app.UseAuthorization();
 
     app.MapControllers();
+
+    /*
+     *  Creates the admin account. Schema migration is the migrator's job;
+     *  running it here would race between replicas.
+     */
+    await using (var scope = app.Services.CreateAsyncScope())
+    {
+        await scope.ServiceProvider.GetRequiredService<DataSeeder>().SeedAsync();
+    }
 
     Log.Information("AssetHub API starting in {Environment}", app.Environment.EnvironmentName);
     await app.RunAsync();

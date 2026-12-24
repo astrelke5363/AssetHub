@@ -13,7 +13,7 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__AsetHub")
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__AssetHub")
             ?? args.FirstOrDefault(a => a.StartsWith("--connection=",
             StringComparison.OrdinalIgnoreCase))?["--connection=".Length..];
 
@@ -26,7 +26,7 @@ public static class Program
 
         if (!await WaitForServerAsync(connectionString, TimeSpan.FromMinutes(2)))
         {
-            Console.Error.WriteLine("SQL Server did not become available in time");
+            Console.Error.WriteLine("SQL Server did not become available in time.");
             return 2;
         }
 
@@ -49,7 +49,7 @@ public static class Program
 
         if (!upgrader.IsUpgradeRequired())
         {
-            Console.WriteLine("Database is already up to date");
+            Console.WriteLine("Database is already up to date.");
             return 0;
         }
 
@@ -97,7 +97,7 @@ public static class Program
             }
             catch (SqlException ex)
             {
-                Console.WriteLine($"Attempt {attempt}: SQL Server not ready yet (...");
+                Console.WriteLine($"Attempt {attempt}: SQL Server not ready yet ({ex.Number})");
                 await Task.Delay(TimeSpan.FromSeconds(2));
             }
         }

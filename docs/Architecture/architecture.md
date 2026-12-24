@@ -7,7 +7,7 @@
 |**Owner**|Andrew Strelke|
 |**Version**|0.2|
 |**Date Created**|2026-11-03|
-|**Date Updated**|2026-12-22|
+|**Date Updated**|2026-12-24|
 
 ---
 
@@ -380,6 +380,15 @@ The schema is applied by a separate console app using **DbUp**. It runs as its o
 
 `DataSeeder` runs once at API startup, in its own DI scope, after the app is built and before it starts taking requests. It creates the account through `UserManager<ApplicationUser>`, so the password is hashed and checked against the password policy exactly as a real user's would be.
 
+**Decision: users are seeded in the application layer, not by a migration script.** This is the usual practice with a framework such as ASP.NET Core Identity, and it keeps schema migrations from depending on how the framework does security.
+
+* **Only Identity can produce a valid password hash.** `UserManager<ApplicationUser>` handles the hashing, the salt and the iteration count. A precomputed hash hard-coded in a script would pin the hash format forever: the database would stay tied to whatever format was current when the script was written.
+* **Creating a user is more than an INSERT.** `UserManager` also sets the security stamp, the concurrency stamp and the normalized user name and email, applies the password policy and assigns the role. A script would have to repeat all of that by hand and keep it in step with Identity.
+* **Each tool keeps its own job.** The migrator owns structure and static data, which is why the roles, being structural, are seeded by `0002_SeedRoles.sql. The application owns security rules.
+* **No credential in source.** Scripts are compiled into the migrator and kept in source control, so a password or hash in one would be shipped with every build. The seeder reads the password from secrets instead.
+
+The cost is that seeding runs on every start, not once like a journaled script, so it has to be safe to repeat. That is what the bullets below cover.
+
 * **Settings.** The `Seeding` section binds to `SeedOptions`:
 
   |Setting|Default|Meaning|
@@ -388,7 +397,7 @@ The schema is applied by a separate console app using **DbUp**. It runs as its o
   |`AdminEmail`|`admin@assethub.local`|The administrator's email, which is also their user name.|
   |`AdminPassword`|none|The administrator's password. Never given a default, because a default would become the password on every install. Supplied from user secrets locally, or as `Seeding__AdminPassword` elsewhere.|
 
-* **Idempotent.** The seeder looks the email up first and does nothing if it exists, so it is safe on every start.
+* **Idempotent.** The seeder is guarded by an existence check: it looks the email up first and does nothing if the account exists, so it is safe to run on every start and on every replica. If two replicas start at the same moment against a database that has no administrator yet, both can pass the check. The unique index `UX_Users_NormalizedEmail` then rejects the second insert, that replica fails to start, and on restart it finds the account. There is no lock or retry for this case.
 * **Fails loudly.** With seeding on, no account for the email and no password configured, the seeder throws and the API does not start. A password that fails the policy stops startup the same way, with Identity's reasons in the message.
 * **Visible.** Creating the account is logged at Warning, as a reminder to change the password before the API is exposed.
 * **Depends on the migrator.** The Administrator role comes from `0002_SeedRoles.sql`, so the migrator must have run first.
