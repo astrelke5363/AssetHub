@@ -11,8 +11,6 @@ namespace AssetHub.Migrator;
  */
 public static class Program
 {
-    private const string DemoScriptMarker = ".Scripts.Demo.";
-
     public static async Task<int> Main(string[] args)
     {
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__AsetHub")
@@ -25,11 +23,6 @@ public static class Program
                 "No connection string. Set ConnectionStrings__AssetHub or pass --connection=<value>.");
             return 1;
         }
-
-        var includeDemoData =
-            args.Contains("--demo-data", StringComparer.OrdinalIgnoreCase)
-            || string.Equals(Environment.GetEnvironmentVariable("SEED_DEMO_DATA"),
-            "true", StringComparison.OrdinalIgnoreCase);
 
         if (!await WaitForServerAsync(connectionString, TimeSpan.FromMinutes(2)))
         {
@@ -45,10 +38,7 @@ public static class Program
 
         var upgrader = DeployChanges.To
             .SqlDatabase(connectionString)
-            .WithScriptsEmbeddedInAssembly(
-                Assembly.GetExecutingAssembly(),
-                name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
-                    && (includeDemoData || !name.Contains(DemoScriptMarker, StringComparison.OrdinalIgnoreCase)))
+            .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly())
             /*
              * Per-script transaction: a failing script rolls back on its own, and the scripts
              * that already succeeded stay applied, so a rerun picks up where it left off
@@ -63,7 +53,7 @@ public static class Program
             return 0;
         }
 
-        Console.WriteLine($"Applying {upgrader.GetScriptsToExecute().Count} script(s){(includeDemoData ? " including demo data" : "")}...");
+        Console.WriteLine($"Applying {upgrader.GetScriptsToExecute().Count} script(s)...");
 
         DatabaseUpgradeResult result = upgrader.PerformUpgrade();
 

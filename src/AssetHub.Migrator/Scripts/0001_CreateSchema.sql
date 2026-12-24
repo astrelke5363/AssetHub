@@ -57,7 +57,7 @@ CREATE TABLE dbo.Roles
 );
 
 CREATE UNIQUE INDEX UX_Roles_NormalizedName ON dbo.Roles (NormalizedName);
-GO;
+GO
 
 CREATE TABLE dbo.UserRoles
 (
@@ -82,12 +82,13 @@ CREATE TABLE dbo.RefreshTokens
     UserId  UNIQUEIDENTIFIER    NOT NULL,
     -- SHA-256 of the token, base64. The token itself is never stored.
     TokenHash   CHAR(44)    NOT NULL,
-    ExpiresUtc  DATETIME2(3)    NOT NULL CONSTRAINT DF_RefreshTokens_ExpiresUtc DEFAULT (SYSUTCDATETIME()),
+    ExpiresUtc  DATETIME2(3)    NOT NULL,
+    CreatedUtc  DATETIME2(3)    NOT NULL CONSTRAINT DF_RefreshTokens_CreatedUtc DEFAULT (SYSUTCDATETIME()),
     CreatedByIp NVARCHAR(45)    NULL, --45 chars covers IPv6
     RevokedUtc  DATETIME2(3)    NULL,
-    ReplacedByTokenTash CHAR(44)    NULL,
+    ReplacedByTokenHash CHAR(44)    NULL,
 
-    CONTRAINT PK_RefreshTokens PRIMARY KEY (Id),
+    CONSTRAINT PK_RefreshTokens PRIMARY KEY (Id),
     CONSTRAINT FK_RefreshTokens_Users FOREIGN KEY (UserId) REFERENCES dbo.Users (Id) ON DELETE CASCADE
 );
 
@@ -118,5 +119,10 @@ CREATE TABLE dbo.AuditLog
 
     -- Deliberately no FK to Users: the audit trail has to survive a user being deleted.
 );
+
+CREATE INDEX IX_AuditLog_Entity ON dbo.AuditLog (EntityType, EntityId, OccurredUtc DESC);
+CREATE INDEX IX_AuditLog_OccurredUtc ON dbo.AuditLog (OccurredUtc DESC);
+CREATE INDEX IX_AuditLog_PerformedBy ON dbo.AuditLog (PerformedByUserId, OccurredUtc DESC)
+    WHERE PerformedByUserId IS NOT NULL;
 
 GO
