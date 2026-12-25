@@ -14,6 +14,8 @@ public interface IAuthService
     Task<AuthResponse> RefreshAsync(RefreshRequest request, string? clientIp, CancellationToken cancellationToken = default);
 
     Task LogoutAsync(RefreshRequest request, CancellationToken cancellationToken = default);
+
+    Task ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class AuthService : IAuthService
@@ -164,6 +166,29 @@ public sealed class AuthService : IAuthService
         }
         await _refreshTokens.RevokeAsync(stored.Id, _clock.UtcNow, null, cancellationToken);
         _logger.LogInformation("User {UserId} signed out", stored.UserId);
+    }
+
+    public async Task ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.RequireUserId();
+        var user = await _userManager.FindByIdAsync(userId.ToString())
+            ?? throw new NotFoundException("User", userId);
+      
+        var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+
+        if (!result.Succeeded)
+        {
+            var reasons = string.Join("; ", result.Errors.Select(e => e.Description));
+            throw new BusinessRuleViolationException("user.password.change_failed", reasons);
+        }
+
+        /*
+         * Changing the password retoates the security stamp; dropping the refresh tokens too
+         * means "change my password" actually signs other devices out.
+         */
+        await _refreshTokens.RevokeAllForUserAsync(user.Id, _clock.UtcNow, cancellationToken);
+
+        _logger.LogInformation("User {UserId} changed their password; all sessions revoked", user.Id);
     }
 
     private async Task<AuthResponse> IssueTokenAsync(ApplicationUser user, IReadOnlyList<string> roles, string? clientIp, CancellationToken cancellationToken)
