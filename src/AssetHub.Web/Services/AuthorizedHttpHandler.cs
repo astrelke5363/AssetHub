@@ -43,7 +43,8 @@ public class AuthorizedHttpHandler : DelegatingHandler
          * token would recurse straight back into here.
          */
         var isAuthEndpoint = request.RequestUri?.AbsolutePath.Contains("/api/auth",
-            StringComparison.OrdinalIgnoreCase) == true;
+            StringComparison.OrdinalIgnoreCase) == true
+            && !request.RequestUri.AbsolutePath.EndsWith("change-password", StringComparison.OrdinalIgnoreCase);
 
         if (isAuthEndpoint)
         {

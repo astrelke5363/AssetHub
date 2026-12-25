@@ -31,6 +31,9 @@ public sealed class ApiClient
     public Task LogoutAsync(string refreshToken, CancellationToken ct = default) =>
         PostAsync("api/auth/logout", new RefreshRequest { RefreshToken = refreshToken }, ct);
 
+    public Task ChangePasswordAsync(ChangePasswordRequest request, CancellationToken ct = default) =>
+        PostAsync("api/auth/change-password", request, ct);
+
     private async Task<TResponse> PostAsync<TRequest, TResponse>(string url, TRequest body, CancellationToken ct)
     {
         var response = await _http.PostAsJsonAsync(url, body, JsonOptions, ct);
