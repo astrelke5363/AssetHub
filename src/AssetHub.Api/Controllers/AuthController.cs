@@ -49,4 +49,16 @@ public class AuthController : ApiControllerBase
         await _auth.LogoutAsync(request, cancellationToken);
         return NoContent();
     }
+
+    //Changes the caller's own password. All their sessions are then revoked.
+    [HttpPost("change-password")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status409Conflict, Type = typeof(ProblemDetails))]
+    public async Task<IActionResult> ChangePassword(
+        [FromBody] ChangePasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        await _auth.ChangePasswordAsync(request, cancellationToken);
+        return NoContent();
+    }
 }
