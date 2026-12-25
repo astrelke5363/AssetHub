@@ -3,9 +3,9 @@
 | **Document** | 02 — Requirements & Acceptance Criteria |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.05 |
+| **Version** | 0.06 |
 | **Date Created** | 2026-09-08 |
-| **Date Updated** | 2026-12-22 |
+| **Date Updated** | 2026-12-24 |
 ---
 
 ## 1. How to read this
@@ -71,11 +71,18 @@ The access token is deliberately short-lived; the refresh token carries the sess
 - **AC** The client always clears its stored tokens and returns to sign-in, even if the sign-out request fails.
 
 **AUTH-04 — Change password.**
+A signed-in user changes their own password. It is never possible to change another user's password this way: the user is taken from the access token, not from the request.
 
-- **AC** Changing a password needs the current password, the new password and a confirmation.
-- **AC** The new password must be 12 to 128 characters with an uppercase letter, a lowercase letter, a digit and a symbol. The form shows a checklist of these rules as the user types; the server remains the authority.
-- **AC** A wrong current password, or a new password identical to the current one, comes back from the server and is shown under the relevant field.
-- **AC** A successful change revokes every refresh token for the user. The client then signs in again silently with the new password, so the current tab keeps working, and confirms: "Password changed. Other devices have been signed out."
+- **AC** Only a signed-in user can change a password. Without a valid access token the request is refused with `unauthenticated`.
+- **AC** The form asks for the current password, the new password and a confirmation, in a dialog. The confirmation is checked only in the browser ("The passwords don't match"); the API receives the current and new password only.
+- **AC** The new password must be 12 to 128 characters with an uppercase letter, a lowercase letter, a digit and a symbol. The form shows a checklist of these rules as the user types; the server remains the authority. A new password that breaks a rule is refused with `validation_failed` on the new-password field.
+- **AC** A new password identical to the current one is refused with `validation_failed` on the new-password field: "The new password must be different from the current one."
+- **AC** A missing current password is refused with `validation_failed` on the current-password field.
+- **AC** A wrong current password is refused with `business_rule_violation` (409), rule `user.password.change_failed`, and Identity's message ("Incorrect password."). The client shows it under the current-password field. It is never `unauthenticated`: the caller is signed in, and a 401 would tell the client to drop the session.
+- **AC** A wrong current password does not count toward the sign-in lockout (`AUTH-01`).
+- **AC** A successful change returns no content, rotates the user's security stamp, and revokes every refresh token the user holds, including the one in the current browser. Other devices are signed out at their next refresh. Access tokens already issued stay valid until they expire (15 minutes by default), because the API does not look up the user on each request.
+- **AC** After a successful change the client signs in again silently with the email and the new password, so the current tab keeps working, and confirms: "Password changed. Other devices have been signed out."
+- **AC** The dialog states before submitting: "Changing your password signs you out on every other device. You stay signed in here."
 
 **AUTH-05 — See who I am.**
 
@@ -185,8 +192,9 @@ The access token is deliberately short-lived; the refresh token carries the sess
 |---|---|
 | Email (sign-in) | Required; a valid email address, at most 200 characters |
 | Password (sign-in) | Required; no strength rules |
-| New password | 12–128 characters, with an uppercase letter, a lowercase letter, a digit and a symbol |
-| Confirm new password | Must match the new password |
+| Current password (change password) | Required |
+| New password | 12–128 characters, with an uppercase letter, a lowercase letter, a digit and a symbol; different from the current password |
+| Confirm new password | Must match the new password; checked in the browser only |
 | Asset tag | Unique; cannot be changed |
 | Reference data name | Unique within its type |
 | Everything else | *TBD* |
@@ -225,7 +233,8 @@ Every failure also carries a `correlationId`. It is the same id the API returns 
 | `errorCode` | Status | Raised when |
 |---|---|---|
 | `validation_failed` | 400 | Field-level rules failed. The body carries each failing field's messages. |
-| `unauthenticated` | 401 | Wrong credentials, sign-in during a lockout (`AUTH-01`), or a refresh token that is missing, invalid, expired or already used |
+| `unauthenticated` | 401 | Wrong credentials, sign-in during a lockout (`AUTH-01`), a refresh token that is missing, invalid, expired or already used, or a missing or invalid access token |
+| `business_rule_violation` | 409 | The request is well-formed but breaks a rule. The body names the rule in a `rule` extension. So far: a wrong current password when changing a password (`user.password.change_failed`, `AUTH-04`) |
 | `unexpected_error` | 500 | A defect. The message is generic, quotes the correlation id, and never contains a stack trace or SQL. |
 
 Further codes are *TBD* and will be added as the endpoints that raise them are built.
@@ -234,7 +243,54 @@ Further codes are *TBD* and will be added as the endpoints that raise them are b
 
 ## 7. Traceability
 
-*TBD.* Tests will be listed here as they are written.
+Each requirement lists the automated tests that cover it. A criterion with no automated test says so.
+
+| Level | Meaning |
+|---|---|
+| **U** | Unit test with no database: `AuthService` with substituted dependencies, or a validator (`tests/AssetHub.UnitTests`) |
+| **I** | Integration test through the HTTP API against a real SQL Server started in Docker, with the production migration scripts applied (`tests/AssetHub.IntegrationTests`) |
+
+### AUTH-01: Sign in
+- Valid credentials return a token pair and the user with their roles. (U, I)
+- An unknown email is refused with the generic message. (U, I)
+- A wrong password is refused with the same message and counts toward lockout. (U, I)
+- A deactivated account is refused with the same message, without checking the password. (U)
+- A locked account is refused even with the correct password. (U)
+- A successful sign-in resets the failure count. (U)
+- A successful sign-in records the login and writes an audit entry in one transaction. (U)
+- A malformed sign-in request is a validation failure, not an authentication failure. (I)
+- An email is required, must be well-formed, and is at most 200 characters; a password is required. (U)
+- Sign-in does not apply the password policy. (U)
+- *Not automated:* the lockout lifting after 15 minutes, the `returnUrl` redirect and its rejection of other sites, and the form's field messages. These were checked by a scripted browser run that is not part of the test projects.
+
+### AUTH-02: Stay signed in
+- A valid refresh token is exchanged for a new pair and revoked, with its successor recorded. (U)
+- A refresh token can be exchanged once and is then dead. (I)
+- Reusing a rotated refresh token revokes every session the user has. (U)
+- A missing, unknown, or expired refresh token is refused, and one belonging to a deactivated user is refused. An expired token does not revoke other sessions. (U)
+- Only the hash of the refresh token is stored. (U)
+- *Not automated:* the API refusing to start without a valid signing key, and the client's proactive refresh, single retry and single-refresh lock.
+
+### AUTH-03: Sign out
+- Signing out revokes the presented refresh token. (U, I)
+- Signing out with an unknown token, or with no token, succeeds silently. (U)
+- *Not automated:* the header button, and the client clearing its tokens when the sign-out request fails.
+
+### Error contract (section 6)
+- Every response carries a correlation id. (I)
+- A caller-supplied correlation id is honored. (I)
+- An unsafe correlation id is replaced rather than echoed. (I)
+
+### NFR-06: Schema versioning and seeding
+- *Not automated.* The migrator's exit codes, the re-run being a no-op, the role seed, and the administrator seed with its refusals to start were checked by a manual end-to-end run against LocalDB.
+
+### AUTH-04: Change password (planned, not yet written)
+- Without an access token the request is refused with 401 `unauthenticated`. (I)
+- A missing current password, a new password that breaks the policy, and a new password equal to the current one are each refused with 400 `validation_failed` on the right field. (U)
+- A wrong current password is refused with 409 `business_rule_violation`, rule `user.password.change_failed`, and the password is unchanged. (U, I)
+- A successful change returns 204, revokes every refresh token the user holds, and the old password no longer signs in while the new one does. (U, I)
+
+AUTH-05 and AUTH-06 have no automated tests yet.
 
 ---
 
@@ -244,3 +300,5 @@ Further codes are *TBD* and will be added as the endpoints that raise them are b
 2. What does the dashboard show?
 3. Which asset fields are required, and what are their length limits?
 4. What does deactivating reference data change for existing assets?
+5. Where is the change-password dialog opened from? The header has the user's name and a sign-out button but no user menu (`AUTH-03`, `AUTH-05`).
+6. Should a wrong current password count toward the sign-in lockout? As specified it does not (`AUTH-04`), so someone holding a stolen access token can guess the current password for as long as the token lasts.

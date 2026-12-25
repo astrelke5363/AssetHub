@@ -19,10 +19,6 @@ public static class DependencyInjection
      */
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("AssetHub")
-            ?? throw new InvalidOperationException(
-                "Connection string 'AssetHub' is missing. Set ConnectionStrings__AssetHub");
-
         /*
          * Type handlers are global to Dapper, so registering them here - once, at composition -
          * is the only place that can guarantee it happens before the first query.
@@ -32,9 +28,13 @@ public static class DependencyInjection
         /*
          * One session (and therefore one connection) per request, shared by every repository
          * and by the Identity stores, which is what lets a use can span both in one transaction.
+         * The connection string is read from the container at resolve time, not captured here.
+         * Compisiton runs before every configuration source is in place - 
+         * WebApplicationFactory adds its own during Build - so reading it now would freeze whatever
+         * appsettings.json happened to hold, which is an empty string.
          */
         services.AddScoped(sp => new DbSession(
-            connectionString,
+            ResolveConnectionString(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<ILogger<DbSession>>()));
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -73,5 +73,20 @@ public static class DependencyInjection
         .AddRoleStore<DapperRoleStore>();
 
         return services;
+    }
+
+    /*
+     * 
+     */
+    private static string ResolveConnectionString(IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("AssetHub");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                "No connection string 'AssetHub' is not configured. Set ConnectionStrings__AssetHub, " +
+                "or add it to appsettings.Development.json / user secrets when running locally.");
+        }
+        return connectionString;
     }
 }

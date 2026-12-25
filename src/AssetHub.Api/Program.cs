@@ -71,6 +71,10 @@ try
 
     // ---- Authentication and authorization ---------------------------------------------
 
+    /*
+     * The scheme is registered here; its options are built by ConfigureJwtBearerOptions once
+     * configuartion is complete. See that class for why this is not an inline lambda.
+     */
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
     builder.Services.ConfigureOptions<ConfigureJwtBearerOptions>();
 
@@ -79,9 +83,16 @@ try
     // ---- CORS -------------------------------------------------------------------------
 
     const string WebClientCorsPolicy = "web-client";
-    var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+
     builder.Services.AddCors(options => options.AddPolicy(WebClientCorsPolicy, policy =>
     {
+        /*
+         * Read inside the delegate, which runs when CorsOptions is first resolved - by 
+         * then every configuration source is registered. Reading it during composition would 
+         * bake in whatever appsettings.json held at that point.
+         */
+        var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+
         /*
          * An explicit origin list, never AllowAnyOrigin: the WebAssembly client 
          * is served from a different origin than the API, and we want to make 

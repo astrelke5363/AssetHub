@@ -46,7 +46,7 @@ AssetHub has three runtime parts and one deployment step. See SystemOverview.png
 
 ### 3.2 The dependency rule
 
-The solution follows Clean Architecture: dependencies point inward, toward the business rules. See DependencyRule.png for a visual flowchat representation.
+The solution follows Clean Architecture: dependencies point inward, toward the business rules. See DependencyRule.png for a visual flowchart representation.
 
 
 
@@ -171,11 +171,13 @@ The first middleware in the pipeline gives every request a correlation id.
 
 Reaching for the HTTP context from a service would tie the business layer to ASP.NET Core. Outside a request the implementation reports an unauthenticated "system" user instead of throwing.
 
+A use case that acts on the caller, such as change password, calls `RequireUserId()`. It returns the id from the token's subject, or throws `InvalidCredentialsException` (401) when there is none. The id never comes from the request body, so a user cannot act on someone else's account.
+
 ### 5.6 ConfigureJwtBearerOptions
 
 Bearer-token validation is configured by a class implementing `IConfigureNamedOptions<JwtBearerOptions>`, registered with `ConfigureOptions<>`. It validates issuer, audience, signing key and lifetime. It sets `ClockSkew` to zero so `exp` means what it says, instead of the default five-minute grace. It also flags an expired token in a response header so the client can tell "refresh" apart from "invalid".
 
-**Why a class instead of an `AddJwtBearer(options => ...)` lambda.** The signing key has to be read *after* configuration is fully assembled. Reading it during composition freezes whatever `appsettings.json` held at that moment, which in the integration tests is an empty string. The API would then validate tokens with a different key from the one `JwtTokenService` signs them with, and every authenticated request would come back 401 for no visible reason. Resolving the options lazily, on first use, avoids that ordering bug. The CORS origin list is read the same way.
+**Why a class instead of an `AddJwtBearer(options => ...)` lambda.** The signing key has to be read *after* configuration is fully assembled. Reading it during composition freezes whatever `appsettings.json` held at that moment, which in the integration tests is an empty string. The API would then validate tokens with a different key from the one `JwtTokenService` signs them with, and every authenticated request would come back 401 for no visible reason. Resolving the options lazily, on first use, avoids that ordering bug. The CORS origin list and the database connection string are read the same way (see section 7.7 & 8.3).
 
 ### 5.7 Policies
 
@@ -224,8 +226,6 @@ The **Unit of Work** pattern makes several repository calls one atomic operation
   * **Broken connections are reopened.** A connection that dropped mid-request (failover, idle timeout) is reopened instead of being handed to Dapper broken.
 * See UnitOfWork.png for a sequence diagram representation of this pattern.
 
-### 
-
 ### 6.3 DapperRepositoryBase
 
 Every repository derives from `DapperRepositoryBase`, which wraps the scoped session.
@@ -266,7 +266,7 @@ The exception travels straight to the global handler. The exception is reserved 
 
 |Lifetime|Services|Why|
 |-|-|-|
-|Scoped|`DbSession`, `IUnitOfWork`, repositories, Identity stores, `IAuditWriter`, `ITokenService`, `ICurrentUser`, `IAuthService`, validators|One instance per request, sharing the request's connection, transaction and user|
+|Scoped|`DbSession`, `IUnitOfWork`, repositories, Identity stores, `IAuditWriter`, `ITokenService`, `ICurrentUser`, `IAuthService`, `DataSeeder`, validators|One instance per request, sharing the request's connection, transaction and user|
 |Singleton|`IDateTimeProvider`|Stateless|
 
 ---
@@ -301,7 +301,7 @@ The client's single-refresh semaphore exists so that ordinary concurrent request
 * **Generation.** 256 bits from a cryptographically secure random number generator, base64url-encoded.
 * **Storage.** Only a SHA-256 hash is stored, so a database dump yields no usable tokens. A plain hash is deliberate, not a slow key-derivation function such as Argon2. Refresh tokens are already 256 random bits, so there is nothing to brute-force, and a slow hash would only add latency to every refresh.
 * **Sign-out** revokes the presented refresh token (`AUTH-03`).
-* **Change password** revokes every refresh token the user holds and rotates the security stamp. Other devices are therefore signed out at their next refresh (`AUTH-04`).
+* **Change password** revokes every refresh token the user holds and rotates the security stamp. Other devices are therefore signed out at their next refresh (`AUTH-04`, see section 7.8).
 
 ### 7.4 Sign-in failures
 
@@ -324,6 +324,32 @@ Whatever the browser holds can be read or changed by its user: the downloaded as
 ### 7.7 CORS
 
 The API allows an explicit list of client origins from configuration, never any origin. The client sends a bearer token, and a wildcard origin together with credentials is a combination browsers refuse, and would be wrong to allow even if they didn't. The correlation-id and token-expired headers are exposed to the client.
+
+### 7.8 Changing a password
+
+*Planned for the next part of this slice; not built yet.* Change password is the one auth endpoint that needs the caller's access token, so it does not carry `[AllowAnonymous]` (`AUTH-04`).
+
+**Server: `POST /api/auth/change-password`**
+
+1. **The request** carries `currentPassword` and `newPassword` only. The confirmation field is a browser-side check and never reaches the API.
+2. **Validation runs first.** `ChangePasswordRequestValidator` requires the current password and applies the password policy to the new one through a shared `PasswordValidator`. It also refuses a new password equal to the current one. Each failure is a 400 `validation_failed` on its field, before the service runs.
+3. **`AuthService.ChangePasswordAsync`** takes the user id from `ICurrentUser.RequireUserId()` (section 5.5) and loads the user, so a user can only ever change their own password.
+4. **`UserManager.ChangePasswordAsync`** checks the current password, validates the new one against the Identity policy (section 6.4), stores the new hash and rotates the security stamp. If it fails, the service throws `BusinessRuleViolationException` with rule `user.password.change_failed` and Identity's error messages. The handler turns that into a 409 (section 5.2). A wrong current password is the usual cause.
+5. **Every refresh token the user holds is revoked** through `IRefreshTokenRepository.RevokeAllForUserAsync`, and the change is logged at Information with the user id. The response is 204 No Content.
+
+**Design notes**
+
+* **A wrong current password is a 409, not a 401.** The caller is authenticated. A 401 would make the client's handler try a refresh and then sign the user out (section 4.3), which is the wrong answer to a typo.
+* **A wrong current password does not count toward lockout.** `UserManager.ChangePasswordAsync` does not touch the failed-attempt count. Whether it should is an open question in the requirements.
+* **The password update and the token revocation are two writes, not one transaction.** If revocation failed after the password was saved, the password would be changed but other sessions would live until their refresh tokens expired. This is accepted for now; wrapping both in `IUnitOfWork.ExecuteAsync` would close it.
+* **Existing access tokens outlive the change.** The security stamp travels in the token, but the API does not compare it on each request (section 7.1, stateless), so an access token already issued stays valid until it expires. The short lifetime bounds that window (section 7.2).
+
+**Client**
+
+* **The dialog** (`Change Password.pdf`) has current, new and confirm fields. A live checklist mirrors the policy, the mismatch message is shown under the confirm field, and a note warns that other devices will be signed out.
+* **The call goes through the authenticated `HttpClient`.** `AuthorizedHttpHandler` skips token handling for `/api/auth/*` except this endpoint, so the bearer token is attached and refreshed like any other call (section 4.3).
+* **Server errors land on fields.** A 400 is mapped by field name. The 409 is shown under the current-password field.
+* **Silent re-sign-in.** On 204 every refresh token is gone, including this browser's, so the client signs in again with the user's email and the new password. It stores the new tokens and shows "Password changed. Other devices have been signed out." The current tab keeps working without a trip to the sign-in page.
 
 ---
 
@@ -351,6 +377,7 @@ Changes are written to an append-only `AuditLog` through `IAuditWriter`.
 * **Settings and overrides.** Settings come from `appsettings.json`, overridden per environment (`appsettings.Development.json`) and by environment variables.
 * **Secrets.** Secrets come from user secrets locally and from a secret store elsewhere; they are never committed.
 * **Validated at startup.** Options classes (`JwtOptions`) are bound from configuration and validated when the API starts.
+* **The connection string is checked on first use.** It is read when the first `DbSession` is created, not during composition (section 5.6). A missing or blank value then fails with a message naming `ConnectionStrings__AssetHub`. Checking for blank, not only missing, matters because `appsettings.json` ships the key with an empty value to document its shape. With seeding on, the first session is created at startup, so the API still refuses to start.
 * **One client build for every environment.** The client reads `ApiBaseUrl` from `wwwroot/appsettings.json`, which the container entry point rewrites. If the value is empty, it falls back to the client's own origin.
 
 ### 8.4 Time
@@ -384,7 +411,7 @@ The schema is applied by a separate console app using **DbUp**. It runs as its o
 
 * **Only Identity can produce a valid password hash.** `UserManager<ApplicationUser>` handles the hashing, the salt and the iteration count. A precomputed hash hard-coded in a script would pin the hash format forever: the database would stay tied to whatever format was current when the script was written.
 * **Creating a user is more than an INSERT.** `UserManager` also sets the security stamp, the concurrency stamp and the normalized user name and email, applies the password policy and assigns the role. A script would have to repeat all of that by hand and keep it in step with Identity.
-* **Each tool keeps its own job.** The migrator owns structure and static data, which is why the roles, being structural, are seeded by `0002_SeedRoles.sql. The application owns security rules.
+* **Each tool keeps its own job.** The migrator owns structure and static data, which is why the roles, being structural, are seeded by `0002_SeedRoles.sql`. The application owns security rules.
 * **No credential in source.** Scripts are compiled into the migrator and kept in source control, so a password or hash in one would be shipped with every build. The seeder reads the password from secrets instead.
 
 The cost is that seeding runs on every start, not once like a journaled script, so it has to be safe to repeat. That is what the bullets below cover.
