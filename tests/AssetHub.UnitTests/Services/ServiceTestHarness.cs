@@ -33,6 +33,7 @@ internal static class ServiceTestHarness
 
         var user = Substitute.For<ICurrentUser>();
         user.UserId.Returns(ActingUserId);
+        user.RequireUserId().Returns(ActingUserId);
         user.UserName.Returns("Test User");
         user.Email.Returns("test@assethub.local");
         user.IsAuthenticated.Returns(true);

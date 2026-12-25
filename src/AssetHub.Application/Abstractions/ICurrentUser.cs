@@ -17,4 +17,7 @@ public interface ICurrentUser
     //The per-request correlation ID, for logging and tracing. Null if the request is not being traced.
     string? CorrelationId { get; }
     bool IsInRole(string role);
+
+    //Throws when unauthenticated; use where a user id is structurally required
+    Guid RequireUserId();
 }

@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using AssetHub.Api.Middleware;
 using AssetHub.Application.Abstractions;
+using AssetHub.Domain.Exceptions;
 
 namespace AssetHub.Api.Security;
 
@@ -50,4 +51,7 @@ internal sealed class HttpCurrentUser : ICurrentUser
     public string? CorrelationId => _accessor.HttpContext?.Items[CorrelationIdMiddleware.ItemKey] as string;
 
     public bool IsInRole(string role) => Principal?.IsInRole(role) ?? false;
+
+    public Guid RequireUserId() =>
+                UserId ?? throw new InvalidCredentialsException("This operation requires a logged-in user.");
 }
