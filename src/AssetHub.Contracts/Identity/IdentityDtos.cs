@@ -32,3 +32,9 @@ public sealed record UserDto
     public IReadOnlyList<string> Roles { get; init; } = [];
     public DateTime? LastLoginUtc { get; init; }
 }
+
+public sealed record ChangePasswordRequest
+{
+    public string CurrentPassword { get; init; } = string.Empty;
+    public string NewPassword { get; init; } = string.Empty;
+}
