@@ -1,3 +1,14 @@
+/*
+    0002 - The four application roles.
+
+    Role ids are fixed literals rather than NEWID(): every environment then has the same ids,
+    which makes a UserRoles row from one database meaningful in another and keeps the seed
+    idempotent if this ever has to be re-run manually.
+
+    Roles are seeded in SQL because they are structural. Users are not - the admin account is
+    created by the API at startup, because only Identity can produce a valid password hash.
+*/
+
 MERGE dbo.Roles as target
 USING (Values
     ('11111111-1111-1111-1111-111111111111', 'Administrator', 'ADMINISTRATOR', 'Full control, including user administration.'),
