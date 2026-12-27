@@ -5,15 +5,15 @@
 |**Document**|Architecture \& Design Practices|
 |**Product**|AssetHub|
 |**Owner**|Andrew Strelke|
-|**Version**|0.2|
+|**Version**|0.3|
 |**Date Created**|2026-11-03|
-|**Date Updated**|2026-12-24|
+|**Date Updated**|2026-12-26|
 
 ---
 
 ## 1\. Purpose
 
-This document records the architecture planned for AssetHub before the accounts-and-access slice was built: how the solution is layered, which patterns each layer uses, and why. It covers that whole slice: sign-in, refresh, sign-out, change password and the database migrator. Later slices follow the same structure.
+This document records the architecture planned for AssetHub before the accounts-and-access slice was built: how the solution is layered, which patterns each layer uses, and why. It covers that whole slice: sign-in, refresh, sign-out, change password and the database migrator. Later slices follow the same structure. Section 6.7 plans the next slice, the dashboard.
 
 It sits alongside Requirements (what the system must do) and Data model and API contract (what it stores and exposes). Requirement ids such as `AUTH-02` refer to 02 Requirements.
 
@@ -266,9 +266,49 @@ The exception travels straight to the global handler. The exception is reserved 
 
 |Lifetime|Services|Why|
 |-|-|-|
-|Scoped|`DbSession`, `IUnitOfWork`, repositories, Identity stores, `IAuditWriter`, `ITokenService`, `ICurrentUser`, `IAuthService`, `DataSeeder`, validators|One instance per request, sharing the request's connection, transaction and user|
+|Scoped|`DbSession`, `IUnitOfWork`, repositories, Identity stores, `IAuditWriter`, `ITokenService`, `ICurrentUser`, `IAuthService`, `IDashboardService`, `DataSeeder`, validators|One instance per request, sharing the request's connection, transaction and user|
 |Singleton|`IDateTimeProvider`|Stateless|
 
+### 6.7 The dashboard summary
+
+*Planned; the next slice* (`DASH-01`). The dashboard page makes one request, `GET /api/dashboard/summary`, and the server answers it with as few database round trips as it can.
+
+**Server**
+
+1. **`DashboardController`** derives from `ApiControllerBase` and has one action, `GetSummary`, under the `assets:read` policy. That policy only requires a signed-in user (section 5.7), so every role sees the dashboard. It returns a `DashboardSummaryDto`.
+2. **`DashboardService.GetSummaryAsync`** (Application) takes the current time from `IDateTimeProvider` and makes three calls:
+
+   * `IDashboardRepository.GetSummaryAsync(now)` for the counts, totals and breakdowns;
+   * `IMaintenanceRepository.GetUpcomingAsync(5)` for the upcoming-maintenance list;
+   * `IAssignmentRepository.SearchAsync` for the five most recent assignments, sorted by `AssignedOnUtc`, newest first.
+
+   It copies the two lists into the summary with a `with` expression and returns it.
+3. **`DashboardRepository`** (Infrastructure) sends one command with five result sets and reads them with Dapper's `QueryMultipleAsync`:
+
+   * the asset totals: all assets, Available, Assigned, UnderMaintenance and Disposed, the purchase value of assets that are not disposed, and warranties ending within 30 days;
+   * overdue assignments: open, with a due-back time before now;
+   * overdue maintenance: Scheduled, with a scheduled time before now;
+   * the number of assets in each status;
+   * the number and value of assets in each category, disposed assets excluded, empty categories left out, largest first.
+4. **The two lists come from their own repositories.** `GetUpcomingAsync` returns the open work orders (Scheduled or In progress), earliest scheduled time first, with the asset tag. `SearchAsync` returns a page of assignments with the asset tag and the holder's name. Both belong to the maintenance and assignment repositories because those screens use the same queries later. This slice adds only these two methods.
+
+**Design notes**
+
+* **One round trip for the counts.** Five separate queries would mean five round trips to load one page. One command with several result sets needs one, and the two lists add two more.
+* **Every `SUM` is wrapped in `COALESCE`.** Over an empty table `SUM` returns NULL, which Dapper cannot assign to an `int`. Without it a new, empty database would fail the page instead of showing zeros.
+* **Overdue is worked out when the page is read.** Nothing stored says "overdue". The query compares due dates with the time the service passes in (`CUST-01`, `MAINT-01`). Passing the time in, instead of using `SYSUTCDATETIME()`, keeps the clock in one place (section 8.4).
+* **Status values are parameters.** The query compares `Status` with parameters taken from the `AssetStatus` and `MaintenanceStatus` enums, not with literal numbers.
+* **Unscheduled work sorts first.** SQL Server orders NULL before any value, so open work with no scheduled date leads the upcoming list. The page shows it as "unscheduled".
+* **The summary carries more than the page shows.** The status breakdown, the disposed count and the warranty count travel in the response but are not displayed.
+
+**Client**
+
+* **`Dashboard.razor`**, at `/`, calls `ApiClient.GetDashboardAsync` once when it opens. It shows four skeleton tiles while loading, and an error alert with a Retry button if the call fails.
+* **`StatTile`** is a small component: a paper with the title, number and caption on the left and a large colored icon on the right. A tile given a click handler navigates to its list and shows a pointer cursor.
+* **The category bars** are `MudProgressLinear`, each set to its count as a percentage of the largest category's count.
+* **The links point at pages later slices build:** `assets`, `assets?status=Available`, `assignments?overdue=true` and `maintenance?overdue=true` from the tiles, and `maintenance?assetId=<id>` from each maintenance line.
+
+**What else the slice brings.** The tables these queries read, the baseline reference data and optional demo data (sections 9.1 and 9.2). Demo data is what gives a new install, and the integration test, something to count.
 ---
 
 ## 7\. Security model
@@ -327,7 +367,7 @@ The API allows an explicit list of client origins from configuration, never any 
 
 ### 7.8 Changing a password
 
-*Planned for the next part of this slice; not built yet.* Change password is the one auth endpoint that needs the caller's access token, so it does not carry `[AllowAnonymous]` (`AUTH-04`).
+*Work in progress.* Change password is the one auth endpoint that needs the caller's access token, so it does not carry `[AllowAnonymous]` (`AUTH-04`).
 
 **Server: `POST /api/auth/change-password`**
 
@@ -401,6 +441,10 @@ The schema is applied by a separate console app using **DbUp**. It runs as its o
 
   * `0001_CreateSchema.sql`: the identity and audit tables.
   * `0002_SeedRoles.sql`: the four roles with fixed ids, written as a `MERGE` so re-running is safe.
+* **Scripts planned for the dashboard slice:**
+
+  * `0003_CreateAssetSchema.sql`: the categories, locations, manufacturers, assets, assignments and maintenance records tables, with their keys, indexes, check constraints and defaults. `0001` has already run and scripts are append-only, so these tables come in a new script.
+  * `0004_SeedReferenceData.sql`: the baseline categories, locations and manufacturers. Each insert is guarded by `NOT EXISTS` on the name, so re-running adds nothing.
 * **The initial administrator account is not a script.** Only Identity can produce a valid password hash, so the API creates that account at startup from secrets when it does not already exist (`NFR-06`).
 
 ### 9.2 Seeding at API startup
@@ -423,11 +467,19 @@ The cost is that seeding runs on every start, not once like a journaled script, 
   |`Enabled`|`true` in code, `false` in `appsettings.json`|Whether startup seeds at all. Turned on per environment.|
   |`AdminEmail`|`admin@assethub.local`|The administrator's email, which is also their user name.|
   |`AdminPassword`|none|The administrator's password. Never given a default, because a default would become the password on every install. Supplied from user secrets locally, or as `Seeding__AdminPassword` elsewhere.|
+  |`DemoData`|`false`|*Planned with the dashboard slice.* Whether startup also creates the demo users, assets and activity.|
+  |`DemoUserPassword`|none|*Planned with the dashboard slice.* The password shared by the demo users. Only used when `DemoData` is on.|
 
 * **Idempotent.** The seeder is guarded by an existence check: it looks the email up first and does nothing if the account exists, so it is safe to run on every start and on every replica. If two replicas start at the same moment against a database that has no administrator yet, both can pass the check. The unique index `UX_Users_NormalizedEmail` then rejects the second insert, that replica fails to start, and on restart it finds the account. There is no lock or retry for this case.
 * **Fails loudly.** With seeding on, no account for the email and no password configured, the seeder throws and the API does not start. A password that fails the policy stops startup the same way, with Identity's reasons in the message.
 * **Visible.** Creating the account is logged at Warning, as a reminder to change the password before the API is exposed.
 * **Depends on the migrator.** The Administrator role comes from `0002_SeedRoles.sql`, so the migrator must have run first.
+
+**Demo data** (*planned with the dashboard slice*, `NFR-06`). With `DemoData` on, the seeder runs two more steps after the administrator:
+
+* **Demo users.** One user for each role other than Administrator: an AssetManager, a Technician and a Viewer, created through `UserManager` with `DemoUserPassword`. Each is skipped if their email exists. A user that fails to be created is logged at Error and skipped, so startup carries on.
+* **Demo assets and activity.** 15 assets across the seeded categories and locations, then two open check-outs (one already overdue) and three scheduled work orders (one already overdue). The first demo asset's tag is the guard: if it exists, the whole step is skipped. If the reference data is missing, the step logs a warning and is skipped.
+* **What it needs.** The asset, assignment and maintenance repositories' insert and lookup methods, the reference-data option lists, and the `Asset`, `AssetAssignment` and `MaintenanceRecord` entities. They arrive with this slice, limited to what the seeder and the dashboard use.
 
 ### 9.3 Schema practices
 

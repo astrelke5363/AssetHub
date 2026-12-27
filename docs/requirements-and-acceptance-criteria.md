@@ -3,9 +3,9 @@
 | **Document** | 02 — Requirements & Acceptance Criteria |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.06 |
+| **Version** | 0.08 |
 | **Date Created** | 2026-09-08 |
-| **Date Updated** | 2026-12-24 |
+| **Date Updated** | 2026-12-26 |
 ---
 
 ## 1. How to read this
@@ -71,6 +71,7 @@ The access token is deliberately short-lived; the refresh token carries the sess
 - **AC** The client always clears its stored tokens and returns to sign-in, even if the sign-out request fails.
 
 **AUTH-04 — Change password.**
+*Work in progress.*
 A signed-in user changes their own password. It is never possible to change another user's password this way: the user is taken from the access token, not from the request.
 
 - **AC** Only a signed-in user can change a password. Without a valid access token the request is refused with `unauthenticated`.
@@ -129,7 +130,7 @@ A signed-in user changes their own password. It is never possible to change anot
 
 - **AC** Checking out an Available asset opens an assignment and moves the asset to `Assigned`.
 - **AC** An asset has at most one open assignment.
-- **AC** Overdue is derived, never stored: an open assignment is overdue from the day after its due-back date. A closed assignment is never overdue, and one with no due-back date never is.
+- **AC** Overdue is derived, never stored: an open assignment is overdue as soon as its due-back time has passed. A closed assignment is never overdue, and one with no due-back date never is.
 
 **CUST-02 — Check an asset in.**
 
@@ -144,6 +145,7 @@ A signed-in user changes their own password. It is never possible to change anot
 - **AC** A work order has a type, title, description, scheduled date and vendor. It starts `Scheduled`.
 - **AC** An asset has at most one open work order (Scheduled or In progress).
 - **AC** Rescheduling is done by canceling the order and raising a new one, so the missed date stays visible.
+- **AC** Overdue is derived, never stored: Scheduled work is overdue as soon as its scheduled time has passed. Work in progress is never overdue, and neither is work with no scheduled date.
 
 **MAINT-02 — Start work.**
 
@@ -175,7 +177,26 @@ A signed-in user changes their own password. It is never possible to change anot
 
 ### 3.7 Dashboard — `DASH`
 
-**DASH-01 — Dashboard.** The dashboard is the landing page. Its content is *TBD*.
+**DASH-01 — Dashboard.**
+*Planned; the next slice.* The dashboard is the landing page. It shows four figures, assets by category and two short lists, all from a single API call.
+
+- **AC** Every signed-in user sees the dashboard, whatever their roles. The page makes one request, `GET /api/dashboard/summary`, which returns everything it shows.
+- **AC** Four tiles, each with a title, a number, a caption and an icon:
+
+  | Tile | Number | Caption | Icon |
+  |---|---|---|---|
+  | Total assets | Every asset, disposed ones included | The book value: the total purchase cost of assets that are not disposed, in whole currency units ("$1,658,950 book value") | Inventory box, primary color |
+  | Available | Available assets | The number of Assigned assets ("212 checked out") | Check circle, green |
+  | Overdue returns | Overdue assignments (`CUST-01`) | "Past their due-back date" | Calendar, red when the number is above zero, otherwise gray |
+  | Maintenance due | Overdue work orders (`MAINT-01`) | The number of UnderMaintenance assets ("48 out of service") | Wrench, orange when the number is above zero, otherwise gray |
+
+- **AC** Clicking a tile opens the list behind its number: all assets, available assets, overdue assignments and overdue maintenance. Those lists are built in later slices; until then the link shows "Page not found" (`AUTH-06`).
+- **AC** *Assets by category* is a table with the category, its asset count, the total purchase cost and a share bar. Only assets that are not disposed are counted, and only categories with at least one such asset are listed, largest count first. The bars are scaled to the largest category, not to the total, so small categories stay visible. With no assets it shows "No assets recorded yet."
+- **AC** *Upcoming maintenance* lists the five open work orders (Scheduled or In progress) with the earliest scheduled dates. Work with no scheduled date sorts first and shows "unscheduled". Each line shows the title, then the asset tag and the date. An overdue work order has a red warning icon and the others a blue clock. Clicking a line opens that asset's maintenance. With none it shows "Nothing scheduled."
+- **AC** *Recent check-outs* lists the five most recent assignments by check-out time, open or closed. Each line shows "tag to person", the check-out date and "still out" or "returned". With none it shows "No recent activity."
+- **AC** Dates are shown in the browser's local time as "d MMM yyyy" (for example "27 Sep 2026").
+- **AC** While the summary loads, the page shows four placeholder tiles. If the request fails it shows the error with a Retry button, and if the API cannot be reached it shows "Could not reach the AssetHub API."
+- **AC** The summary also carries figures the page does not show: the count of assets in each status, the number of disposed assets, and the number of assets whose warranty ends between today and 30 days from today (disposed assets excluded).
 
 ### 3.8 User administration — `USER`
 
@@ -216,7 +237,8 @@ A signed-in user changes their own password. It is never possible to change anot
 - **AC** The four roles are seeded by a migration script with fixed ids. Running it again neither duplicates nor changes them.
 - **AC** The initial administrator is created at API startup, not by a script, because only Identity can produce a valid password hash. When no user has the configured administrator email, startup creates one named "System Administrator", in the Administrator role, with the configured password, and logs a warning to change that password. When the email already exists, startup changes nothing.
 - **AC** Seeding at startup is off in the base configuration, which holds no administrator password, and is turned on per environment. If seeding is on and the administrator has to be created but no password is configured, the API refuses to start and names the missing setting.
-- **AC** Baseline reference data and demo data are *TBD*. They arrive with the slices that build their tables.
+- **AC** The dashboard slice builds the tables it reads: categories, locations, manufacturers, assets, assignments and maintenance records. Baseline reference data (ten categories, ten locations and a set of manufacturers) is seeded by a migration script. Each row is inserted only if its name is not already there, so running the script again adds nothing.
+- **AC** Demo data is optional and created at API startup. It is off in the base configuration and turned on per environment with `Seeding:DemoData`. It adds one user for each role other than Administrator (an AssetManager, a Technician and a Viewer), all with the password in `Seeding:DemoUserPassword`. It also adds 15 assets, two open check-outs (one of them overdue) and three scheduled work orders (one of them overdue). A demo user is skipped if their email already exists. The assets and activity are added only if the first demo asset is not there yet, so a restart adds nothing.
 
 Everything else is *TBD*.
 
@@ -284,11 +306,15 @@ Each requirement lists the automated tests that cover it. A criterion with no au
 ### NFR-06: Schema versioning and seeding
 - *Not automated.* The migrator's exit codes, the re-run being a no-op, the role seed, and the administrator seed with its refusals to start were checked by a manual end-to-end run against LocalDB.
 
-### AUTH-04: Change password (planned, not yet written)
+### AUTH-04: Change password (work in progress, not yet written)
 - Without an access token the request is refused with 401 `unauthenticated`. (I)
 - A missing current password, a new password that breaks the policy, and a new password equal to the current one are each refused with 400 `validation_failed` on the right field. (U)
 - A wrong current password is refused with 409 `business_rule_violation`, rule `user.password.change_failed`, and the password is unchanged. (U, I)
 - A successful change returns 204, revokes every refresh token the user holds, and the old password no longer signs in while the new one does. (U, I)
+
+### DASH-01: Dashboard (planned)
+- The summary reflects the database: it counts assets, its status and category breakdowns are not empty, and the seeded overdue assignment and overdue work order are counted. (I)
+- *Not automated:* the tiles and their links, the category table, the two lists, the empty states, and the loading and error states.
 
 AUTH-05 and AUTH-06 have no automated tests yet.
 
@@ -297,8 +323,7 @@ AUTH-05 and AUTH-06 have no automated tests yet.
 ## 8. Open questions
 
 1. What can each non-Administrator role do?
-2. What does the dashboard show?
-3. Which asset fields are required, and what are their length limits?
-4. What does deactivating reference data change for existing assets?
-5. Where is the change-password dialog opened from? The header has the user's name and a sign-out button but no user menu (`AUTH-03`, `AUTH-05`).
-6. Should a wrong current password count toward the sign-in lockout? As specified it does not (`AUTH-04`), so someone holding a stolen access token can guess the current password for as long as the token lasts.
+2. Which asset fields are required, and what are their length limits?
+3. What does deactivating reference data change for existing assets?
+4. Where is the change-password dialog opened from? The header has the user's name and a sign-out button but no user menu (`AUTH-03`, `AUTH-05`).
+5. Should a wrong current password count toward the sign-in lockout? As specified it does not (`AUTH-04`), so someone holding a stolen access token can guess the current password for as long as the token lasts.

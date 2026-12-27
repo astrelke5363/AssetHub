@@ -3,9 +3,9 @@
 | **Document** | 01 — Vision & Scope |
 | **Product** | AssetHub |
 | **Owner** | Andrew Strelke |
-| **Version** | 0.04  |
+| **Version** | 0.05  |
 | **Date Created** | 2026-08-31 |
-| **Date Updated** | 2026-12-12 |
+| **Date Updated** | 2026-12-26 |
 ---
 
 ## 1. Problem
@@ -46,7 +46,7 @@ Users sign in with an email and password. Each user holds one or more roles.
 - **Maintenance.** Work orders that are scheduled, started, then completed or canceled.
 - **Reference data.** Categories, locations and manufacturers, which can be deactivated.
 - **Audit trail.** An append-only record of changes.
-- **Dashboard.** Content to be decided.
+- **Dashboard.** The landing page: totals and overdue counts, assets by category, upcoming maintenance and recent check-outs.
 - **Accounts and access.** Sign-in with short-lived access tokens and rotating refresh tokens, sign-out, change password, roles and user administration.
 
 ## 6. Out of scope
@@ -104,5 +104,4 @@ Architecture & Design Practices (`architecture.md`) sits alongside 02–05 and r
 ## 11. Open questions
 
 - What can roles other than Administrator do?
-- What does the dashboard show?
 - What is deliberately out of scope for a first version?
