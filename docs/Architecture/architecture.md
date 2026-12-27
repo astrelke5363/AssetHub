@@ -213,6 +213,12 @@ The cost is that Dapper has no session, no change tracker and no migrations.
 * **No underscore matching.** `DefaultTypeMap.MatchNamesWithUnderscores` is turned off. Columns and properties are both PascalCase, and the underscore fallback would hide a misspelled column.
 * **Sort columns come from an allow-list.** A column name or `ASC`/`DESC` cannot be a SQL parameter, so injecting a raw sort value would open a SQL-injection hole. `ResolveSortColumn` maps the client's choice to a known column or falls back to a default.
 
+**Entities and Dapper:** `Asset`, `AssetAssignment`, `MaintenanceRecord` and the lookup entities (`Category`, `Location`, `Manufacturer`).
+
+* **Public setters are a deliberate compromise.** Properties have public setters because Dapper materializes these types directly from a reader — there is no proxy or change tracker to hide behind.
+* **State transitions only happen through the methods.** Methods such as `Asset.MarkAssigned` make the changes, so every invariant lives in one place and is unit-testable without a database. A rule that fails throws `BusinessRuleViolationException` (section 6.5).
+* **The entities know nothing about storage.** They are plain classes with no persistence base class, no mapping attributes and no virtual members. The SQL that loads and saves them lives in the repositories.
+
 ### 6.2 Unit of Work: DbSession and IUnitOfWork
 
 The **Unit of Work** pattern makes several repository calls one atomic operation.
