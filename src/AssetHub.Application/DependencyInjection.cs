@@ -9,6 +9,8 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<IAuthService, AuthService>();
+        //services.AddScoped<IDashboardService, DashboardService>();
+
         /*
          * Picks up every AbstractValidator<T> in this assembly. New validators are wired up by
          * existing, not by editing this method

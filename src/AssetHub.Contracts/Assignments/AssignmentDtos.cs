@@ -3,7 +3,7 @@ using AssetHub.Domain.Enums;
 
 namespace AssetHub.Contracts.Assets;
 
-public sealed record AssignmentDtos
+public sealed record AssignmentDto
 {
     public int Id { get; init; }
     public int AssetId { get; init; }

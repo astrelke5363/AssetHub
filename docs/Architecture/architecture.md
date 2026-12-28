@@ -240,6 +240,12 @@ Every repository derives from `DapperRepositoryBase`, which wraps the scoped ses
 
 Centralizing command creation also means command timeouts, logging or retry policies can later be changed in one place.
 
+**Repositories are CQRS-lite.** Commands and queries take different paths through the same repository and the same database. There is no separate read store, no event sourcing and no eventual consistency.
+
+* **Commands load and save the entity, so the domain rules on it apply.** `IAssetRepository` returns and accepts an `Asset` (`GetByTagAsync`, `InsertAsync`, `UpdateStatusAsync`), so a status change goes through methods such as `Asset.MarkAssigned` before it is saved (section 6.1).
+* **Queries project straight into DTOs.** `IAssignmentRepository.SearchAsync` returns `AssignmentDto` rows, `IMaintenanceRepository.GetUpcomingAsync` returns `MaintenanceSummaryDto` rows, and `IDashboardRepository` fills `DashboardSummaryDto` directly. The SQL joins in the asset tag and name and the user names the screen shows.
+* **Why.** Round-tripping a grid of 200 rows (`PagedQuery.MaxPageSize`) through entities only to flatten them again would buy nothing, and the joined lookup names do not belong on the entity.
+
 ### 6.4 ASP.NET Core Identity over Dapper
 
 ASP.NET Core Identity provides password hashing, lockout counting and the security stamp through `UserManager<ApplicationUser>`. Its persistence is pluggable through store interfaces.

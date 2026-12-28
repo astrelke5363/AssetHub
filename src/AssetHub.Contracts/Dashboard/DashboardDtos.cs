@@ -26,7 +26,7 @@ public sealed record DashboardSummaryDto
     public IReadOnlyList<StatusCountDto> ByStatus { get; init; } = [];
     public IReadOnlyList<CategoryCountDto> ByCategory { get; init; } = [];
     public IReadOnlyList<MaintenanceSummaryDto> UpcomingMaintenance { get; init; } = [];
-    public IReadOnlyList<AssignmentDtos> RecentAssignments { get; init; } = [];
+    public IReadOnlyList<AssignmentDto> RecentAssignments { get; init; } = [];
 }
 
 public sealed record StatusCountDto(AssetStatus Status, int Count);
