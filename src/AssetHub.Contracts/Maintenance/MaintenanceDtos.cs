@@ -20,7 +20,7 @@ public sealed record MaintenanceSummaryDto
 
     public string? PerformedByName { get; init; }
     public decimal? Cost { get; init; }
-    public string? VendorName { get; init; }
+    public string? Vendor { get; init; }
     public string? Resolution {  get; init; }
     public AssetCondition? ResultingCondition { get; init; }
 

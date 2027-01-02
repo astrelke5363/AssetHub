@@ -10,5 +10,5 @@ public interface IAssetRepository
     Task<int> InsertAsync(Asset asset, CancellationToken cancellationToken = default);
 
     // Status-only update, used by the assignment and maintenance flows.
-    Task UpdateStatusAsync(int assetId, Asset asset, CancellationToken cancenllationToken = default);
+    Task UpdateStatusAsync(int assetId, Asset asset, CancellationToken cancellationToken = default);
 }

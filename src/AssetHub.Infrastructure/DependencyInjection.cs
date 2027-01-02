@@ -38,6 +38,13 @@ public static class DependencyInjection
             sp.GetRequiredService<ILogger<DbSession>>()));
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+        services.AddScoped<IAssetRepository, AssetRepository>();
+        services.AddScoped<IAssignmentRepository, AssignmentRepository>();
+        services.AddScoped<IMaintenanceRepository, MaintenanceRepository>();
+        services.AddScoped<ICategoryRepository, CategoryRepository>();
+        services.AddScoped<ILocationRepository, LocationRepository>();
+        services.AddScoped<IManufacturerRepository, ManufacturerRepository>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
@@ -76,7 +83,10 @@ public static class DependencyInjection
     }
 
     /*
-     * 
+     * An empty connection string is the trap here, not a missing one: appsettings.json
+     * ships the key with a blank value to document its shape, so a null check alone would
+     * let it through and fail much later with "The ConnectionString property has not been
+     * initialized."
      */
     private static string ResolveConnectionString(IConfiguration configuration)
     {
